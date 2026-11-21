@@ -14,9 +14,6 @@ APP_VERSION = "0.2.0"
 [triggers]
 crons = ["*/15 * * * *", "*/30 * * * *"]
 
-[limits]
-cpu_ms = 300000
-
 [[send_email]]
 name = "EMAIL"
 
