@@ -5,6 +5,7 @@ import { generateKeyPairSync, sign } from "node:crypto";
 import { compareVersions, isVersion } from "./semver.ts";
 import { automaticSkip, blockedReason, rolloutBucket, type UpdateAccess } from "./policy.ts";
 import { parseSignature, verifySignature } from "./signature.ts";
+import { CLOUDFLARE_FEATURE_SCOPES, REQUESTED_SCOPES, REQUESTED_SCOPE_STRING, scopeCoverage } from "../grant/scopes.ts";
 
 const connected: UpdateAccess = {
   credential: "grant",
@@ -72,5 +73,42 @@ describe("release signatures", () => {
     assert.equal(await verifySignature(keys, body, sig), true);
     assert.equal(await verifySignature(keys, new TextEncoder().encode('{"version":"9.9.9"}'), sig), false);
     assert.equal(await verifySignature([{ id: "k1", publicKey: Buffer.alloc(32).toString("base64") }], body, sig), false);
+  });
+});
+
+describe("Cloudflare OAuth scopes", () => {
+  it("requests every scope a feature needs, plus offline_access", () => {
+    const requested = new Set<string>(REQUESTED_SCOPES);
+    assert.ok(requested.has("offline_access"));
+    for (const scopes of Object.values(CLOUDFLARE_FEATURE_SCOPES)) {
+      for (const scope of scopes) assert.ok(requested.has(scope), scope);
+    }
+    assert.equal(
+      REQUESTED_SCOPE_STRING,
+      "offline_access account-settings.read workers-scripts.read workers-scripts.write d1.read d1.write workers-r2.read workers-r2.write zone.read zone.write dns.read dns.write zone-settings.write email-routing-rule.write email-sending.write",
+    );
+  });
+
+  it("reports features and the scopes a reconnect must add", () => {
+    const full = scopeCoverage(true, [...REQUESTED_SCOPES]);
+    assert.deepEqual(full.missingScopes, []);
+    assert.ok(Object.values(full.features).every(Boolean));
+
+    // A 0.2.0 grant: no account-settings.read, dns.read, zone-settings.write or d1.read.
+    const old = scopeCoverage(true, [
+      "offline_access", "workers-scripts.write", "zone.read", "zone.write", "dns.write",
+      "email-routing-rule.write", "email-sending.write", "d1.write",
+    ]);
+    assert.equal(old.features.selfUpdate, true);
+    assert.equal(old.features.emailSending, true);
+    assert.equal(old.features.account, false);
+    assert.equal(old.features.domains, false);
+    assert.equal(old.features.emailRouting, false);
+    assert.equal(old.features.d1, false);
+    assert.deepEqual(old.missingScopes.sort(), ["account-settings.read", "d1.read", "dns.read", "zone-settings.write"]);
+
+    const none = scopeCoverage(false, [...REQUESTED_SCOPES]);
+    assert.ok(Object.values(none.features).every((v) => v === false));
+    assert.ok(none.missingScopes.includes("workers-scripts.write"));
   });
 });

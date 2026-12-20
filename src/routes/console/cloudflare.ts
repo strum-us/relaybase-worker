@@ -2,7 +2,7 @@ import { Hono } from "hono";
 import type { Env } from "../../env";
 import { requireConsoleSession } from "../../lib/auth/auth";
 import { issueReconnectCode, readConnection } from "../../lib/grant/cf-grant";
-import { CLOUDFLARE_FEATURE_SCOPES } from "../../lib/grant/scopes";
+import { REQUESTED_SCOPE_STRING, scopeCoverage } from "../../lib/grant/scopes";
 
 /**
  * The Worker's Cloudflare connection (the stored OAuth grant). Owner only.
@@ -16,13 +16,14 @@ consoleCloudflare.get("/", async (c) => {
   const denied = await requireConsoleSession(c);
   if (denied) return denied;
   const connection = await readConnection(c.env);
-  const features = Object.fromEntries(
-    Object.entries(CLOUDFLARE_FEATURE_SCOPES).map(([feature, scopes]) => [
-      feature,
-      connection.connected && scopes.every((scope) => connection.scopes.includes(scope)),
-    ]),
-  );
-  return c.json({ ...connection, features, configured: Boolean(c.env.CF_GRANT_KEY && c.env.CF_OAUTH_CLIENT_ID) });
+  const { features, missingScopes } = scopeCoverage(connection.connected, connection.scopes);
+  return c.json({
+    ...connection,
+    features,
+    missingScopes,
+    requestedScopes: REQUESTED_SCOPE_STRING,
+    configured: Boolean(c.env.CF_GRANT_KEY && c.env.CF_OAUTH_CLIENT_ID),
+  });
 });
 
 consoleCloudflare.post("/reconnect-code", async (c) => {

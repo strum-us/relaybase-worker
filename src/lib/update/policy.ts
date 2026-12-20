@@ -1,9 +1,10 @@
 import type { Env } from "../../env";
 import type { CloudflareConnection } from "../grant/cf-grant";
 import type { ReleaseManifest } from "./release-client";
+import { CLOUDFLARE_FEATURE_SCOPES } from "../grant/scopes.ts";
 
-/** Enough to read the script's settings and replace the script. */
-export const REQUIRED_SCOPES = ["workers-scripts.write"];
+/** Enough to read the script's settings and replace the script (feature `selfUpdate`). */
+export const REQUIRED_SCOPES: readonly string[] = CLOUDFLARE_FEATURE_SCOPES.selfUpdate;
 
 export type UpdateBlockedReason =
   | "development"

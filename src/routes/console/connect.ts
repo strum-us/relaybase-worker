@@ -3,7 +3,7 @@ import type { Env } from "../../env";
 import { requireConsoleSession } from "../../lib/auth/auth";
 import { cloudflareAccessTokenOrUndefined } from "../../lib/cloudflare/cloudflare-config";
 import { readConnection } from "../../lib/grant/cf-grant";
-import { CLOUDFLARE_FEATURE_SCOPES } from "../../lib/grant/scopes";
+import { scopeCoverage } from "../../lib/grant/scopes";
 import { BUILD_VERSION } from "../../lib/update/version";
 import { probeD1Connection } from "../../lib/d1/d1-status";
 import { emailBindingConfigured } from "../../lib/mail/email-send";
@@ -46,12 +46,7 @@ consoleConnect.get("/", async (c) => {
     ),
     Promise.resolve(pinnedAccountId),
   ]);
-  const features = Object.fromEntries(
-    Object.entries(CLOUDFLARE_FEATURE_SCOPES).map(([feature, scopes]) => [
-      feature,
-      connection.connected && scopes.every((scope) => connection.scopes.includes(scope)),
-    ]),
-  );
+  const { features, missingScopes } = scopeCoverage(connection.connected, connection.scopes);
 
   return c.json({
     ok: true,
@@ -75,6 +70,7 @@ consoleConnect.get("/", async (c) => {
       scopes: connection.scopes,
       updatedAt: connection.updatedAt,
       features,
+      missingScopes,
     },
     emailBindingConfigured: emailBindingConfigured(c.env),
   });
