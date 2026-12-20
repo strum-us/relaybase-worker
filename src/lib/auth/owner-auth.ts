@@ -15,6 +15,8 @@ import {
   setOwnerCfAccountId,
 } from "../../../db/app/owner";
 import { sha256Hex } from "./crypto";
+import { ownerAccountId } from "./owner-account.ts";
+import type { OwnerLoginTokens } from "./oauth-login.ts";
 import { normalizeCfAccountId } from "../cloudflare/cf-account-id.ts";
 import {
   CONSOLE_ACCESS_TTL_SECONDS,
@@ -59,13 +61,7 @@ export type OwnerRefreshResult = {
   scope: OwnerScope;
 };
 
-/** Passtoken login — mail access immediately; console refresh for later gate. */
-export type OwnerLoginResult = {
-  mailAccessToken: string;
-  mailRefreshToken: string;
-  consoleRefreshToken: string;
-  mailExpiresIn: number;
-};
+export type { OwnerLoginResult } from "./oauth-login.ts";
 
 const OWNER_SUB = "owner";
 
@@ -127,6 +123,25 @@ async function createScopedRefreshSession(
   return refreshToken;
 }
 
+/**
+ * Mail access + mail refresh + console refresh for a proven owner (Cloudflare
+ * OAuth sign-in or a Studio key). Callers prove ownership first.
+ */
+export async function issueOwnerLogin(
+  env: Env,
+  label: string | null,
+): Promise<OwnerLoginTokens | { error: string; status: 503 }> {
+  const db = createAppDb(env.RELAYBASE_DB);
+  if (!db) return { error: "Database not configured", status: 503 };
+  const pepperOrErr = requirePepper(env);
+  if (typeof pepperOrErr !== "string") return { error: pepperOrErr.error, status: 503 };
+  const mailRefreshToken = await createScopedRefreshSession(db, "mail", label);
+  const consoleRefreshToken = await createScopedRefreshSession(db, "console", label);
+  const { accessToken: mailAccessToken, expiresIn: mailExpiresIn } =
+    await mintScopedAccess(pepperOrErr, "mail");
+  return { mailAccessToken, mailRefreshToken, consoleRefreshToken, mailExpiresIn };
+}
+
 // ─── setup-admin (first owner) ────────────────────────────────────────────
 
 export type SetupAdminInput = {
@@ -169,7 +184,7 @@ export async function setupOwner(
 export async function loginOwner(
   env: Env,
   input: { passtoken: string; label?: string | null },
-): Promise<{ result: OwnerLoginResult } | AuthError> {
+): Promise<{ result: OwnerLoginTokens } | AuthError> {
   const db = createAppDb(env.RELAYBASE_DB);
   if (!db) return { error: "Database not configured", status: 503 };
   const pepperOrErr = requirePepper(env);
@@ -242,8 +257,8 @@ export async function refreshOwner(
 
   await deleteOwnerSession(db, session.id);
 
-  const cfg = await getOwnerLoginConfig(db);
-  if (!cfg?.passtokenHash) {
+  // Owner configured = this Worker knows its Cloudflare account.
+  if (!(await ownerAccountId(env))) {
     return { error: "Unauthorized", status: 401 };
   }
 

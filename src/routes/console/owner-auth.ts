@@ -2,7 +2,10 @@ import { Hono } from "hono";
 import type { Env } from "../../env";
 import { createAppDb } from "../../../db/app";
 import { getOwnerLoginConfig } from "../../../db/app/owner";
+import { oauthLogin } from "../../lib/auth/oauth-login";
+import { ownerAccountId } from "../../lib/auth/owner-account";
 import {
+  issueOwnerLogin,
   loginOwner,
   logoutOwner,
   normalizeCfAccountId,
@@ -49,6 +52,36 @@ consoleOwnerAuth.post("/setup-admin", async (c) => {
     },
     201,
   );
+});
+
+/**
+ * POST /console/oauth-login
+ *
+ * Public. Owner sign-in with Cloudflare OAuth. Body: { cfAccessToken, label? }.
+ * The token must see this Worker's pinned account (env CF_ACCOUNT_ID → D1
+ * owner_config.cf_account_id → cf_grant.account_id).
+ * 200 { ok, mailAccessToken, mailRefreshToken, consoleRefreshToken, mailExpiresIn, cfAccountId }
+ * 409 { code: "not_installed" } · 401 { code: "wrong_account" }
+ */
+consoleOwnerAuth.post("/oauth-login", async (c) => {
+  let body: { cfAccessToken?: unknown; label?: unknown };
+  try {
+    body = await c.req.json();
+  } catch {
+    return c.json({ error: "Invalid JSON", code: "invalid_request" }, 400);
+  }
+  const result = await oauthLogin(
+    c.env,
+    {
+      cfAccessToken: typeof body.cfAccessToken === "string" ? body.cfAccessToken : "",
+      label: typeof body.label === "string" ? body.label.slice(0, 80) : null,
+    },
+    { issue: (label) => issueOwnerLogin(c.env, label) },
+  );
+  if ("error" in result) {
+    return c.json({ error: result.error, code: result.code }, result.status);
+  }
+  return c.json({ ok: true, ...result.result });
 });
 
 /**
@@ -174,19 +207,16 @@ consoleOwnerAuth.post("/reset-admin", async (c) => {
 /**
  * GET /console/auth-status
  *
- * Public probe used by the desktop to decide whether to show setup vs login.
+ * Public probe: whether this Worker has an owner (a pinned Cloudflare
+ * account) and how to sign in.
  */
 consoleOwnerAuth.get("/auth-status", async (c) => {
-  const db = createAppDb(c.env.RELAYBASE_DB);
-  const cfg = db ? await getOwnerLoginConfig(db) : null;
-  const configured = Boolean(cfg?.passtokenHash);
-  const fromEnv = normalizeCfAccountId(c.env.CF_ACCOUNT_ID);
-  const fromDb = normalizeCfAccountId(cfg?.cfAccountId);
+  const cfAccountId = await ownerAccountId(c.env);
   return c.json({
     ok: true,
-    ownerConfigured: configured,
-    passtokenPrefix: cfg?.passtokenPrefix ?? null,
-    cfAccountId: fromEnv ?? fromDb ?? null,
+    ownerConfigured: Boolean(cfAccountId),
+    cfAccountId,
+    authMethods: ["cloudflare"],
   });
 });
 
