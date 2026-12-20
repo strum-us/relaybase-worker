@@ -5,10 +5,6 @@ import { ownerConfig } from "./schema";
 export type OwnerLoginConfig = {
   ownerEmail: string | null;
   workerUrl: string | null;
-  passtokenSalt: string | null;
-  passtokenHash: string | null;
-  passtokenPrefix: string | null;
-  passtokenUpdatedAt: string | null;
   cfAccountId: string | null;
 };
 
@@ -22,54 +18,12 @@ export async function getOwnerLoginConfig(
     return {
       ownerEmail: row.ownerEmail ?? null,
       workerUrl: row.workerUrl ?? null,
-      passtokenSalt: row.passtokenSalt ?? null,
-      passtokenHash: row.passtokenHash ?? null,
-      passtokenPrefix: row.passtokenPrefix ?? null,
-      passtokenUpdatedAt: row.passtokenUpdatedAt ?? null,
       cfAccountId: row.cfAccountId ?? null,
     };
   } catch {
-    // owner_config missing or unreadable (empty D1). Treat as unconfigured so
-    // init-db / migrate-db can still run with AUTH_PEPPER bootstrap.
+    // owner_config missing or unreadable (empty D1): nothing recorded yet.
     return null;
   }
-}
-
-/** True when an owner passtoken has been issued (login is possible). */
-export async function ownerIsConfigured(db: AppDb): Promise<boolean> {
-  const cfg = await getOwnerLoginConfig(db);
-  return Boolean(cfg?.passtokenHash);
-}
-
-export async function setOwnerLogin(
-  db: AppDb,
-  input: {
-    passtokenSalt: string;
-    passtokenHash: string;
-    passtokenPrefix: string;
-  },
-): Promise<void> {
-  if (!db) return;
-  const now = new Date().toISOString();
-  await db
-    .insert(ownerConfig)
-    .values({
-      id: 1,
-      passtokenSalt: input.passtokenSalt,
-      passtokenHash: input.passtokenHash,
-      passtokenPrefix: input.passtokenPrefix,
-      passtokenUpdatedAt: now,
-    })
-    .onConflictDoUpdate({
-      target: ownerConfig.id,
-      set: {
-        passtokenSalt: input.passtokenSalt,
-        passtokenHash: input.passtokenHash,
-        passtokenPrefix: input.passtokenPrefix,
-        passtokenUpdatedAt: now,
-      },
-    })
-    .run();
 }
 
 export async function setOwnerConfig(
@@ -90,23 +44,6 @@ export async function setOwnerConfig(
         ownerEmail: input.ownerEmail,
         workerUrl: input.workerUrl,
       },
-    })
-    .run();
-}
-
-export async function setOwnerCfAccountId(
-  db: AppDb,
-  cfAccountId: string,
-): Promise<void> {
-  if (!db) return;
-  const id = cfAccountId.trim();
-  if (!id) return;
-  await db
-    .insert(ownerConfig)
-    .values({ id: 1, cfAccountId: id })
-    .onConflictDoUpdate({
-      target: ownerConfig.id,
-      set: { cfAccountId: id },
     })
     .run();
 }

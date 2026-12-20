@@ -1,10 +1,3 @@
-import { sha256Hex } from "./crypto.ts";
-
-// ─── passtoken ────────────────────────────────────────────────────────────
-
-const PASSTOKEN_PREFIX = "rb_pass_";
-const PASSTOKEN_PREFIX_LENGTH = 10;
-
 function bytesToBase64Url(bytes: Uint8Array): string {
   const bin = Array.from(bytes, (b) => String.fromCharCode(b)).join("");
   return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
@@ -12,37 +5,6 @@ function bytesToBase64Url(bytes: Uint8Array): string {
 
 function bytesToHex(bytes: Uint8Array): string {
   return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
-}
-
-export function generatePasstoken(): string {
-  const bytes = crypto.getRandomValues(new Uint8Array(32));
-  return `${PASSTOKEN_PREFIX}${bytesToBase64Url(bytes)}`;
-}
-
-export function passtokenPrefix(token: string): string {
-  const stripped = token.startsWith(PASSTOKEN_PREFIX)
-    ? token.slice(PASSTOKEN_PREFIX.length)
-    : token;
-  return stripped.slice(0, PASSTOKEN_PREFIX_LENGTH);
-}
-
-export function isValidPasstokenFormat(token: string): boolean {
-  const trimmed = token.trim();
-  if (!trimmed.startsWith(PASSTOKEN_PREFIX)) return false;
-  return trimmed.length > PASSTOKEN_PREFIX.length + PASSTOKEN_PREFIX_LENGTH;
-}
-
-export function randomSalt(): string {
-  return bytesToHex(crypto.getRandomValues(new Uint8Array(16)));
-}
-
-/** sha256(pepper || ":" || salt || ":" || passtoken). */
-export async function hashPasstoken(
-  pepper: string,
-  salt: string,
-  passtoken: string,
-): Promise<string> {
-  return sha256Hex(`${pepper}:${salt}:${passtoken.trim()}`);
 }
 
 // ─── access token (HMAC-signed, self-contained, no D1 read per request) ──

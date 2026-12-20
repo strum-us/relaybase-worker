@@ -1,8 +1,6 @@
 import { Hono } from "hono";
 import type { Env } from "../../env";
 import { requireSchemaAuth } from "../../lib/auth/auth";
-import { ownerIsConfigured } from "../../../db/app/owner";
-import { createAppDb } from "../../../db/app";
 import {
   anyProbeTableExists,
   applyPendingMigrations,
@@ -18,13 +16,11 @@ const consoleInitDb = new Hono<{ Bindings: Env }>();
  * use POST /console/migrate-db. To wipe, delete the D1s in Cloudflare and
  * create empty ones, then call this again.
  *
- * Auth: owner access token, Cloudflare OAuth account proof (install /
- * upgrade), or AUTH_PEPPER when no owner exists yet.
+ * Auth: owner console session, or Cloudflare OAuth account proof
+ * (`X-Cf-Access-Token`, install / upgrade).
  */
 consoleInitDb.post("/", async (c) => {
-  const db = createAppDb(c.env.RELAYBASE_DB);
-  const hasOwner = db ? await ownerIsConfigured(db) : false;
-  const denied = await requireSchemaAuth(c, hasOwner);
+  const denied = await requireSchemaAuth(c);
   if (denied) return denied;
 
   const probe = await anyProbeTableExists(c.env);

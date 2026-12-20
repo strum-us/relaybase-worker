@@ -2,14 +2,10 @@ import type { Context } from "hono";
 import type { Env } from "../../env";
 import { createAppDb } from "../../../db/app";
 import { resolveKey } from "./keys";
-import { normalizeCfAccountId } from "../cloudflare/cf-account-id.ts";
 import { resolveCfAccountIdFromToken } from "../cloudflare/cloudflare-account.ts";
-import {
-  verifyAccessToken,
-  verifyCfTokenAccount,
-  type OwnerScope,
-} from "./owner-auth";
-import { getOwnerLoginConfig, setOwnerCfAccountId } from "../../../db/app/owner";
+import { verifyAccessToken, type OwnerScope } from "./owner-auth";
+import { verifyCfTokenAccount } from "./cf-proof.ts";
+import { ownerAccountId, rememberOwnerAccount } from "./owner-account.ts";
 
 export function extractBearerToken(authHeader: string | undefined): string | null {
   if (!authHeader) return null;
@@ -44,12 +40,9 @@ export async function requireOwnerSession(
   if (payload.scope === undefined && scope !== "console") {
     return c.json({ error: "Unauthorized" }, 401);
   }
-  const db = createAppDb(c.env.RELAYBASE_DB);
-  if (db) {
-    const cfg = await getOwnerLoginConfig(db);
-    if (!cfg?.passtokenHash) {
-      return c.json({ error: "Unauthorized" }, 401);
-    }
+  // Owner configured = this Worker knows its Cloudflare account (env → D1 → grant).
+  if (!(await ownerAccountId(c.env))) {
+    return c.json({ error: "Unauthorized" }, 401);
   }
   return null;
 }
@@ -67,31 +60,11 @@ export function requireMailSession(
 }
 
 /**
- * Bootstrap auth for install-time endpoints (init-db, migrate-db, setup-admin).
- * Allowed only when no owner is configured yet AND the body/secret proves
- * knowledge of AUTH_PEPPER. Once an owner exists, these endpoints require a
- * normal owner session or Cloudflare account proof.
- */
-export async function requirePepperBootstrap(
-  c: Context<{ Bindings: Env }>,
-): Promise<Response | null> {
-  const pepper = c.env.AUTH_PEPPER?.trim() ?? "";
-  if (!pepper) {
-    return c.json({ error: "Unauthorized" }, 401);
-  }
-  const provided = c.req.header("X-Auth-Pepper")?.trim() ?? "";
-  if (!provided || provided !== pepper) {
-    return c.json({ error: "Unauthorized" }, 401);
-  }
-  return null;
-}
-
-/**
- * Cloudflare OAuth access token that can prove this Worker's CF account.
- * Pin order: env `CF_ACCOUNT_ID` → D1 `owner_config.cf_account_id` →
- * `GET /accounts` only when that token sees exactly one account.
- * Worker `CF_ACCOUNT_ID` is optional. Forgot-passtoken reset uses
- * `verifyCfTokenForReset` (Secrets Store, then GET `/accounts/{id}`).
+ * Cloudflare OAuth access token (`X-Cf-Access-Token`) that can prove this
+ * Worker's CF account. Pin order: env `CF_ACCOUNT_ID` → D1
+ * `owner_config.cf_account_id` → `cf_grant.account_id` → `GET /accounts`
+ * only when that token sees exactly one account (first install, nothing
+ * pinned yet). The proven account is remembered on `owner_config`.
  */
 export async function requireCfAccountProof(
   c: Context<{ Bindings: Env }>,
@@ -100,18 +73,8 @@ export async function requireCfAccountProof(
   if (!token) {
     return c.json({ error: "Unauthorized" }, 401);
   }
-  const db = createAppDb(c.env.RELAYBASE_DB);
-  const fromEnv = normalizeCfAccountId(c.env.CF_ACCOUNT_ID) ?? "";
-  let expected = fromEnv;
-  let fromD1 = "";
-  if (!expected && db) {
-    const cfg = await getOwnerLoginConfig(db);
-    fromD1 = normalizeCfAccountId(cfg?.cfAccountId) ?? "";
-    expected = fromD1;
-  }
-  if (!expected) {
-    expected = (await resolveCfAccountIdFromToken(token)) ?? "";
-  }
+  const pinned = await ownerAccountId(c.env);
+  const expected = pinned ?? (await resolveCfAccountIdFromToken(token)) ?? "";
   if (!expected) {
     return c.json({ error: "Unauthorized" }, 401);
   }
@@ -119,27 +82,16 @@ export async function requireCfAccountProof(
   if (!verified.ok) {
     return c.json({ error: "Unauthorized" }, 401);
   }
-  if (db && !fromD1) {
-    try {
-      await setOwnerCfAccountId(db, expected);
-    } catch (err) {
-      console.warn("Could not persist cf_account_id on owner_config", err);
-    }
-  }
+  await rememberOwnerAccount(c.env, expected);
   return null;
 }
 
-/**
- * init-db / migrate-db auth: console session, CF OAuth account proof
- * (desktop install / upgrade), or AUTH_PEPPER bootstrap (install / reinstall).
- */
+/** init-db / migrate-db auth: console session, or Cloudflare OAuth account proof (install / upgrade). */
 export async function requireSchemaAuth(
   c: Context<{ Bindings: Env }>,
-  _hasOwner?: boolean,
 ): Promise<Response | null> {
   if (!(await requireConsoleSession(c))) return null;
   if (!(await requireCfAccountProof(c))) return null;
-  if (!(await requirePepperBootstrap(c))) return null;
   return c.json({ error: "Unauthorized" }, 401);
 }
 

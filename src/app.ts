@@ -1,17 +1,22 @@
 import { Hono } from "hono";
+import { cloudflareAccessTokenOrUndefined } from "./lib/cloudflare/cloudflare-config";
 import type { Env } from "./env";
 import { desktopCors } from "./lib/auth/cors";
 import { probeD1Connection } from "./lib/d1/d1-status";
 import { mailAccountState } from "./routes/mail/account-state";
 import { consoleOpsLogs } from "./routes/console/ops-logs";
 import { consoleOwnerAuth } from "./routes/console/owner-auth";
+import { consoleStudioKeys } from "./routes/console/studio-keys";
 import { consoleRebuildMail } from "./routes/console/rebuild-mail";
 import { consoleRegisterOwner } from "./routes/console/register-owner";
 import { consoleSendLogs } from "./routes/console/send-logs";
 import { consoleDashboard } from "./routes/console/dashboard";
 import { consoleStats } from "./routes/console/stats";
 import { consoleConnect } from "./routes/console/connect";
-import { consoleCfTokenPermissions } from "./routes/console/cf-token-permissions";
+import { consoleCloudflare } from "./routes/console/cloudflare";
+import { consoleUpdate } from "./routes/console/update";
+import { install } from "./routes/install";
+import { BUILD_VERSION } from "./lib/update/version";
 import { consoleInitDb } from "./routes/console/init-db";
 import { consoleMigrateDb } from "./routes/console/migrate-db";
 import { consoleAddresses } from "./routes/console/addresses";
@@ -58,12 +63,12 @@ app.get("/health", async (c) => {
       c.env.RELAYBASE_MAIL,
       c.env.RELAYBASE_DB,
       c.env.CF_ACCOUNT_ID,
-      c.env.CF_API_TOKEN,
+      await cloudflareAccessTokenOrUndefined(c.env),
     ),
   ]);
   return c.json({
     ok: true,
-    version: c.env.WORKER_VERSION?.trim() || "unknown",
+    version: BUILD_VERSION,
     appVersion: c.env.APP_VERSION?.trim() || "unknown",
     inbound: {
       r2Configured,
@@ -83,18 +88,23 @@ app.get("/health", async (c) => {
   });
 });
 
+// Install handoff: setup-code / reconnect-code guarded, no session.
+app.route("/install", install);
+
 // End-user management (owner-session auth).
 app.route("/console/keys", consoleKeys);
 app.route("/console/ops-logs", consoleOpsLogs);
 app.route("/console/send-logs", consoleSendLogs);
 app.route("/console/branding", consoleBranding);
 app.route("/console/connect", consoleConnect);
-app.route("/console/cf-token-permissions", consoleCfTokenPermissions);
+app.route("/console/cloudflare", consoleCloudflare);
+app.route("/console/update", consoleUpdate);
 app.route("/console/init-db", consoleInitDb);
 app.route("/console/migrate-db", consoleMigrateDb);
 app.route("/console/register-owner", consoleRegisterOwner);
-// Owner login / session / passtoken recovery (public or self-contained auth).
+// Owner sign-in (Cloudflare OAuth, Studio keys) and sessions.
 app.route("/console", consoleOwnerAuth);
+app.route("/console", consoleStudioKeys);
 app.route("/console/mailbox", consoleMailbox);
 app.route("/console/domains", consoleDomains);
 app.route("/console/zones", consoleZones);

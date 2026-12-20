@@ -15,6 +15,13 @@
       "when": 1789349168882,
       "tag": "0001_burly_titania",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "6",
+      "when": 1797743463561,
+      "tag": "0002_complete_boomerang",
+      "breakpoints": true
     }
   ]
 }

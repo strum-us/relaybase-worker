@@ -191,13 +191,15 @@ export const ownerConfig = sqliteTable("owner_config", {
   id: integer("id").primaryKey(),
   ownerEmail: text("owner_email"),
   workerUrl: text("worker_url"),
-  /** Salt for the passtoken hash. */
+  /**
+   * passtoken_* : the retired owner passtoken (before 0.2.1). Unused; kept so
+   * a rollback to an older Worker still reads the row. Do not reuse.
+   */
   passtokenSalt: text("passtoken_salt"),
-  /** sha256(pepper || salt || passtoken). Plaintext is shown once at issue. */
   passtokenHash: text("passtoken_hash"),
   passtokenPrefix: text("passtoken_prefix"),
   passtokenUpdatedAt: text("passtoken_updated_at"),
-  /** Cloudflare account id for forgot-passtoken recover (public hint). */
+  /** Cloudflare account that owns this Worker (owner sign-in pin after env CF_ACCOUNT_ID). */
   cfAccountId: text("cf_account_id"),
 });
 
@@ -218,6 +220,23 @@ export const ownerSessions = sqliteTable(
   },
   (t) => [index("owner_sessions_family_idx").on(t.family)],
 );
+
+// ─── Studio keys (Relaybase Studio signs in to this Worker as the owner) ──
+
+/**
+ * Keys the owner issues to Relaybase Studio (`POST /console/studio-keys`).
+ * Studio trades one for an owner session at `POST /console/studio-login`.
+ * Only sha256(key) is kept; the key is shown once.
+ */
+export const studioKeys = sqliteTable("studio_keys", {
+  id: text("id").primaryKey(),
+  keyHash: text("key_hash").notNull().unique(),
+  prefix: text("prefix").notNull(),
+  label: text("label"),
+  createdAt: text("created_at").notNull(),
+  lastUsedAt: text("last_used_at"),
+  revokedAt: text("revoked_at"),
+});
 
 // ─── account state (per-identity settings/UI/draft state, opaque JSON) ────
 // Replaces `~/.relaybase/{scopeId}/{email.json, mail/desktop/ui/*.json,
@@ -306,6 +325,7 @@ export type WebhookSecretRow = typeof webhookSecrets.$inferSelect;
 export type WebhookFailRow = typeof webhookFails.$inferSelect;
 export type OwnerConfigRow = typeof ownerConfig.$inferSelect;
 export type OwnerSessionRow = typeof ownerSessions.$inferSelect;
+export type StudioKeyRow = typeof studioKeys.$inferSelect;
 export type AppSettingsRow = typeof appSettings.$inferSelect;
 export type InboundEventRow = typeof inboundEvents.$inferSelect;
 export type AccountStateRow = typeof accountState.$inferSelect;
