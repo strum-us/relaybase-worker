@@ -63,3 +63,15 @@ export async function deleteOwnerSessionsByFamily(
   await db.delete(ownerSessions).where(eq(ownerSessions.family, family)).run();
 }
 
+/**
+ * Keep a rotated refresh token usable until `expiresAt` (a short grace window), so requests
+ * that refreshed at the same moment all get a session instead of signing the owner out.
+ */
+export async function expireOwnerSessionAt(
+  db: AppDb,
+  id: string,
+  expiresAt: string,
+): Promise<void> {
+  if (!db) return;
+  await db.update(ownerSessions).set({ expiresAt }).where(eq(ownerSessions.id, id)).run();
+}
