@@ -3,6 +3,7 @@ import { createAppDb } from "../../../db/app";
 import {
   createOwnerSession,
   deleteOwnerSession,
+  expireOwnerSessionAt,
   deleteOwnerSessionByHash,
   deleteOwnerSessionsByFamily,
   findOwnerSessionByHash,
@@ -132,6 +133,9 @@ export async function issueOwnerLogin(
   return { mailAccessToken, mailRefreshToken, consoleRefreshToken, mailExpiresIn };
 }
 
+/** How long a rotated refresh token still works (parallel renewals from one page). */
+const REFRESH_REUSE_GRACE_MS = 30_000;
+
 // ─── refresh ──────────────────────────────────────────────────────────────
 
 export async function refreshOwner(
@@ -159,7 +163,11 @@ export async function refreshOwner(
     return { error: "Unauthorized", status: 401 };
   }
 
-  await deleteOwnerSession(db, session.id);
+  // Rotate, but leave the old token usable for a few seconds: a page fires several requests at
+  // once, and each one renews with the same refresh token. Deleting it at once refused all but
+  // the first and signed the owner out.
+  const graceEnd = new Date(Date.now() + REFRESH_REUSE_GRACE_MS).toISOString();
+  if (session.expiresAt > graceEnd) await expireOwnerSessionAt(db, session.id, graceEnd);
 
   // Owner configured = this Worker knows its Cloudflare account.
   if (!(await ownerAccountId(env))) {
