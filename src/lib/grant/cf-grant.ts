@@ -26,6 +26,8 @@ export type CloudflareConnection = {
 
 type GrantRow = {
   accountId: string;
+  /** OAuth client the refresh token belongs to; null for grants stored before 0.2.1 (env var then). */
+  clientId: string | null;
   scopes: string;
   refreshCiphertext: string;
   refreshIv: string;
@@ -53,6 +55,9 @@ const BOOTSTRAP = [
   "CREATE TABLE IF NOT EXISTS cf_reconnect (code_hash TEXT PRIMARY KEY, expires_at TEXT NOT NULL)",
 ];
 
+/** Grants stored before the client id was kept lack this column. */
+const GRANT_CLIENT_COLUMN = "ALTER TABLE cf_grant ADD COLUMN client_id TEXT";
+
 let bootstrapped = false;
 
 function requireDb(env: Env): D1Database {
@@ -65,6 +70,15 @@ export async function ensureGrantTables(env: Env): Promise<void> {
   if (bootstrapped) return;
   const db = requireDb(env);
   await db.batch(BOOTSTRAP.map((sql) => db.prepare(sql)));
+  const columns = await db.prepare("PRAGMA table_info(cf_grant)").all<{ name: string }>();
+  if (!columns.results.some((col) => col.name === "client_id")) {
+    try {
+      await db.prepare(GRANT_CLIENT_COLUMN).run();
+    } catch (err) {
+      // Another request added it first.
+      if (!/duplicate column/i.test(String(err))) throw err;
+    }
+  }
   bootstrapped = true;
 }
 
@@ -128,7 +142,7 @@ export async function hmacHex(secret: string, message: string): Promise<string> 
   return hex(await crypto.subtle.sign("HMAC", key, enc.encode(message)));
 }
 
-const SELECT_GRANT = `SELECT account_id as accountId, scopes, refresh_ciphertext as refreshCiphertext,
+const SELECT_GRANT = `SELECT account_id as accountId, client_id as clientId, scopes, refresh_ciphertext as refreshCiphertext,
   refresh_iv as refreshIv, access_ciphertext as accessCiphertext, access_iv as accessIv,
   access_expires_at as accessExpiresAt, lock_until as lockUntil, updated_at as updatedAt
   FROM cf_grant WHERE id = 1`;
@@ -183,7 +197,14 @@ async function exchangeRefresh(clientId: string, refreshToken: string): Promise<
 
 async function writeGrant(
   env: Env,
-  input: { accountId: string; scopes: string; refreshToken: string; accessToken: string; expiresIn: number },
+  input: {
+    accountId: string;
+    clientId: string;
+    scopes: string;
+    refreshToken: string;
+    accessToken: string;
+    expiresIn: number;
+  },
 ): Promise<void> {
   const refresh = await encrypt(env, input.refreshToken);
   const access = await encrypt(env, input.accessToken);
@@ -191,11 +212,12 @@ async function writeGrant(
   const accessExpiresAt = new Date(now + Math.max(60, input.expiresIn) * 1000).toISOString();
   await requireDb(env)
     .prepare(
-      `INSERT INTO cf_grant (id, account_id, scopes, refresh_ciphertext, refresh_iv, access_ciphertext, access_iv,
-         access_expires_at, lock_until, updated_at)
-       VALUES (1, ?, ?, ?, ?, ?, ?, ?, NULL, ?)
+      `INSERT INTO cf_grant (id, account_id, client_id, scopes, refresh_ciphertext, refresh_iv, access_ciphertext,
+         access_iv, access_expires_at, lock_until, updated_at)
+       VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)
        ON CONFLICT(id) DO UPDATE SET
          account_id = excluded.account_id,
+         client_id = excluded.client_id,
          scopes = excluded.scopes,
          refresh_ciphertext = excluded.refresh_ciphertext,
          refresh_iv = excluded.refresh_iv,
@@ -207,6 +229,7 @@ async function writeGrant(
     )
     .bind(
       input.accountId,
+      input.clientId,
       input.scopes,
       refresh.ciphertext,
       refresh.iv,
@@ -218,12 +241,16 @@ async function writeGrant(
     .run();
 }
 
-/** Store a refresh token the app handed over: exchange it at once (rotating it) and keep the result. */
+/**
+ * Store a refresh token the app handed over: exchange it at once (rotating it) and keep the result.
+ * `clientId` is the OAuth client the app signed in with; a refresh token only renews with the
+ * client that issued it, so it is kept with the grant (the env var is the install-time default).
+ */
 export async function acceptRefreshToken(
   env: Env,
-  input: { refreshToken: string; accountId: string; scopes: string },
+  input: { refreshToken: string; accountId: string; scopes: string; clientId?: string | null },
 ): Promise<void> {
-  const clientId = env.CF_OAUTH_CLIENT_ID?.trim();
+  const clientId = input.clientId?.trim() || env.CF_OAUTH_CLIENT_ID?.trim();
   if (!clientId) throw new Error("This Relaybase Worker has no OAuth client id (CF_OAUTH_CLIENT_ID).");
   const existing = await readGrant(env);
   if (existing && existing.accountId !== input.accountId) {
@@ -236,6 +263,7 @@ export async function acceptRefreshToken(
   const minted = await exchangeRefresh(clientId, input.refreshToken);
   await writeGrant(env, {
     accountId: input.accountId,
+    clientId,
     scopes: minted.scope || input.scopes,
     refreshToken: minted.refresh_token || input.refreshToken,
     accessToken: minted.access_token!,
@@ -270,8 +298,6 @@ async function cachedAccess(env: Env, row: GrantRow): Promise<{ accessToken: str
  */
 export async function mintAccessToken(env: Env): Promise<{ accessToken: string; accountId: string }> {
   if (memo && usable(memo.expiresAt)) return { accessToken: memo.token, accountId: memo.accountId };
-  const clientId = env.CF_OAUTH_CLIENT_ID?.trim();
-  if (!clientId) throw new Error("This Relaybase Worker has no OAuth client id (CF_OAUTH_CLIENT_ID).");
   const db = requireDb(env);
   const deadline = Date.now() + LOCK_WAIT_MS;
 
@@ -289,10 +315,13 @@ export async function mintAccessToken(env: Env): Promise<{ accessToken: string; 
       .run();
     if (locked.meta.changes) {
       try {
+        const clientId = row.clientId?.trim() || env.CF_OAUTH_CLIENT_ID?.trim();
+        if (!clientId) throw new Error("This Relaybase Worker has no OAuth client id (CF_OAUTH_CLIENT_ID).");
         const refreshToken = await decrypt(env, row.refreshCiphertext, row.refreshIv);
         const minted = await exchangeRefresh(clientId, refreshToken);
         await writeGrant(env, {
           accountId: row.accountId,
+          clientId,
           scopes: minted.scope || row.scopes,
           refreshToken: minted.refresh_token || refreshToken,
           accessToken: minted.access_token!,

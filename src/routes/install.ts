@@ -34,7 +34,14 @@ install.post("/prove", async (c) => {
   return c.json({ mac: await hmacHex(secret, nonce) });
 });
 
-type HandoffBody = { code?: unknown; refreshToken?: unknown; accountId?: unknown; scopes?: unknown };
+type HandoffBody = {
+  code?: unknown;
+  refreshToken?: unknown;
+  accountId?: unknown;
+  scopes?: unknown;
+  /** OAuth client the app signed in with (apps before 0.2.1 omit it: the Worker's own var is used). */
+  clientId?: unknown;
+};
 
 function field(value: unknown, min: number, max: number): string | null {
   return typeof value === "string" && value.length >= min && value.length <= max ? value : null;
@@ -53,6 +60,11 @@ install.post("/handoff", async (c) => {
   const accountId = field(body.accountId, 1, 64);
   const scopes = field(body.scopes, 1, 4000);
   if (!code || !refreshToken || !accountId || !scopes) return c.json({ error: "Invalid handoff" }, 400);
+  const rawClientId = body.clientId ?? null;
+  const clientId = rawClientId === null ? null : field(rawClientId, 8, 128);
+  if (rawClientId !== null && !(clientId && /^[0-9a-f]+$/i.test(clientId))) {
+    return c.json({ error: "Invalid handoff" }, 400);
+  }
 
   const installOk = !!c.env.RELAYBASE_HANDOFF && safeEqual(await sha256Hex(code), c.env.RELAYBASE_HANDOFF);
   let reconnectOk = false;
@@ -68,7 +80,7 @@ install.post("/handoff", async (c) => {
   }
 
   try {
-    await acceptRefreshToken(c.env, { refreshToken, accountId, scopes });
+    await acceptRefreshToken(c.env, { refreshToken, accountId, scopes, clientId });
   } catch (err) {
     return c.json({ error: err instanceof Error ? err.message : "Cloudflare did not accept the permission." }, 400);
   }
