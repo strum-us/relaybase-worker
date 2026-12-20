@@ -29,7 +29,9 @@ How to cut a release: [docs/RELEASE.md](./docs/RELEASE.md).
 | Area | Routes | Auth |
 |------|--------|------|
 | Health / probes | `GET /health`, `GET /console/auth-status`, `GET /console/connect` | Public or owner |
-| Owner setup & sessions | `POST /console/init-db`, `/console/migrate-db`, `/console/setup-admin`, `/console/login`, … | Pepper / OAuth / owner token |
+| Owner sign-in & sessions | `POST /console/oauth-login`, `/console/refresh`, `/console/logout` | Cloudflare OAuth (account proof) / owner token |
+| Studio | `POST /console/studio-login`; `GET`/`POST /console/studio-keys`, `DELETE /console/studio-keys/:id` | Studio key / owner console token |
+| Schema | `POST /console/init-db`, `/console/migrate-db` | Owner console token or `X-Cf-Access-Token` account proof |
 | Management | `/console/*` (domains, keys, audience, broadcasts, branding, settings) | Owner console token |
 | Mail UI API | `/mail/*` (inbox, sent, compose, search, favicon) | Owner mail token |
 | Mobile companion | `/mobile/*` | Per-account mobile password |
@@ -60,7 +62,7 @@ failed**, no inbox row). This Worker re-PUTs worker-action rules on a
 
 | Binding | Resource | Purpose |
 |---------|----------|---------|
-| `RELAYBASE_DB` | D1 `relaybase-db` | Domains, addresses, API keys, owner auth, audience, broadcasts, webhooks |
+| `RELAYBASE_DB` | D1 `relaybase-db` | Domains, addresses, API keys, owner sessions, Studio keys, audience, broadcasts, webhooks |
 | `RELAYBASE_MAIL` | D1 `relaybase-mail` | Mail list, counts, FTS search (rebuildable from R2) |
 | `RELAYBASE_LOGS` | D1 `relaybase-logs` | Ops event log (compose/API/broadcast sends, bounces) |
 | `INBOUND` | R2 `relaybase-mailbox` | Mail atoms: `inbound\|sent {domain}/{id}/` (`meta.json` + `raw.eml`) |
@@ -78,7 +80,8 @@ corepack enable
 pnpm install
 
 cp .dev.vars.example .dev.vars
-# Set AUTH_PEPPER (and RELAYBASE_DEV=1 so the Worker never redeploys itself from local dev)
+# Set AUTH_PEPPER (any random string: the Worker's internal token-signing key) and
+# RELAYBASE_DEV=1 (so the Worker never redeploys itself from local dev)
 
 # Create storage in your account, then paste D1 ids into wrangler.toml
 npx wrangler r2 bucket create relaybase-mailbox
@@ -108,11 +111,12 @@ Deploy:
 pnpm run deploy
 ```
 
-Initialize an empty D1 (first install only):
+Initialize an empty D1 (first install only). `CF_ACCESS_TOKEN` is a Cloudflare OAuth access
+token that can see the Worker's account (`GET /accounts/{CF_ACCOUNT_ID}`):
 
 ```bash
 curl -X POST "$WORKER_URL/console/init-db" \
-  -H "X-Auth-Pepper: $AUTH_PEPPER" \
+  -H "X-Cf-Access-Token: $CF_ACCESS_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{}'
 ```
@@ -126,7 +130,12 @@ curl -X POST "$WORKER_URL/console/migrate-db" \
   -d '{}'
 ```
 
-Connect the [Relaybase desktop app](https://relaybase.xyz): paste your Worker URL → the Worker issues an owner passtoken once. The desktop can also auto-install from the GitHub Release ZIP above.
+Sign in from the [Relaybase app](https://relaybase.xyz) with **Continue with Cloudflare**: the app
+sends the OAuth access token to `POST /console/oauth-login`, and the Worker signs you in when that
+token can see the Cloudflare account it is pinned to (`CF_ACCOUNT_ID`, else D1
+`owner_config.cf_account_id`, else the stored grant's account). There is no owner password or
+passkey to keep. Relaybase Studio signs in with a Studio key the app issues for it
+(`POST /console/studio-keys`, shown once; `POST /console/studio-login`).
 
 ## Scripts
 
@@ -150,7 +159,7 @@ Connect the [Relaybase desktop app](https://relaybase.xyz): paste your Worker UR
 
 | Secret | Required | Description |
 |--------|----------|-------------|
-| `AUTH_PEPPER` | Yes | Random pepper for owner passtoken hashing and access-token HMAC |
+| `AUTH_PEPPER` | Yes | Random, Worker-internal HMAC key for owner access tokens (set by the installer, never shown) |
 | `CF_GRANT_KEY` | Installer | AES-GCM key (base64, 32 bytes) for the stored Cloudflare OAuth refresh token. Never rotate it: a new key cannot read the stored grant |
 | `RELAYBASE_HANDOFF` | Installer | SHA-256 of the one-time setup code that guards `/install/handoff` |
 
@@ -198,7 +207,7 @@ curl -X POST "$WORKER_URL/v1/send" \
 
 - Never commit `.dev.vars` or real tokens.
 - Issue one API key per service/domain pair; rotate by re-issuing.
-- Owner passtoken is for the desktop owner only — use domain API keys for app integrations.
+- Owner sessions (Cloudflare OAuth sign-in) and Studio keys are for the owner and Studio only — use domain API keys for app integrations. Revoke a Studio key with `DELETE /console/studio-keys/:id`.
 - Webhook secrets are shown once at registration; verify `X-Relaybase-Signature` in production.
 
 ## Relationship to Relaybase desktop

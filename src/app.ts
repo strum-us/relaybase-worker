@@ -102,7 +102,7 @@ app.route("/console/update", consoleUpdate);
 app.route("/console/init-db", consoleInitDb);
 app.route("/console/migrate-db", consoleMigrateDb);
 app.route("/console/register-owner", consoleRegisterOwner);
-// Owner login / session / passtoken recovery (public or self-contained auth).
+// Owner sign-in (Cloudflare OAuth, Studio keys) and sessions.
 app.route("/console", consoleOwnerAuth);
 app.route("/console", consoleStudioKeys);
 app.route("/console/mailbox", consoleMailbox);

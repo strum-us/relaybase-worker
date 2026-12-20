@@ -191,13 +191,15 @@ export const ownerConfig = sqliteTable("owner_config", {
   id: integer("id").primaryKey(),
   ownerEmail: text("owner_email"),
   workerUrl: text("worker_url"),
-  /** Salt for the passtoken hash. */
+  /**
+   * passtoken_* : the retired owner passtoken (before 0.2.1). Unused; kept so
+   * a rollback to an older Worker still reads the row. Do not reuse.
+   */
   passtokenSalt: text("passtoken_salt"),
-  /** sha256(pepper || salt || passtoken). Plaintext is shown once at issue. */
   passtokenHash: text("passtoken_hash"),
   passtokenPrefix: text("passtoken_prefix"),
   passtokenUpdatedAt: text("passtoken_updated_at"),
-  /** Cloudflare account id for forgot-passtoken recover (public hint). */
+  /** Cloudflare account that owns this Worker (owner sign-in pin after env CF_ACCOUNT_ID). */
   cfAccountId: text("cf_account_id"),
 });
 

@@ -28,7 +28,7 @@ export type Env = {
   RELAYBASE_DEV?: string;
   /** Outbound Email Sending binding (`[[send_email]] name = "EMAIL"`). */
   EMAIL?: SendEmailBinding;
-  /** Random pepper for owner passtoken + access-token HMAC. Set once at install. */
+  /** Worker-internal HMAC key for owner access tokens. Random, set once at install, never sent to the app. */
   AUTH_PEPPER?: string;
   WORKER_SCRIPT_NAME: string;
   INBOUND_BUCKET_NAME: string;

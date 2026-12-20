@@ -3,30 +3,12 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 
 import {
-  generatePasstoken,
-  isValidPasstokenFormat,
-  passtokenPrefix,
   signAccessToken,
   verifyAccessToken,
   generateRefreshToken,
 } from "./owner-tokens.ts";
 
 const TEST_PEPPER = "test-pepper-0123456789abcdef";
-
-describe("owner-auth passtoken", () => {
-  it("generates a prefixed, high-entropy passtoken", () => {
-    const t = generatePasstoken();
-    assert.ok(t.startsWith("rb_pass_"));
-    assert.ok(isValidPasstokenFormat(t));
-    assert.equal(passtokenPrefix(t).length, 10);
-  });
-
-  it("rejects malformed passtokens", () => {
-    assert.equal(isValidPasstokenFormat(""), false);
-    assert.equal(isValidPasstokenFormat("rb_pass_x"), false);
-    assert.equal(isValidPasstokenFormat("rb_admin_abc"), false);
-  });
-});
 
 describe("owner-auth access token", () => {
   it("round-trips a signed access token", async () => {

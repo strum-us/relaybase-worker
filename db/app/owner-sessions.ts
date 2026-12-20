@@ -54,7 +54,7 @@ export async function deleteOwnerSessionByHash(
   await db.delete(ownerSessions).where(eq(ownerSessions.tokenHash, tokenHash)).run();
 }
 
-/** Revoke every session in a family (refresh-reuse / passtoken rotation). */
+/** Revoke every session in a family (refresh-token reuse). */
 export async function deleteOwnerSessionsByFamily(
   db: AppDb,
   family: string,
@@ -63,7 +63,3 @@ export async function deleteOwnerSessionsByFamily(
   await db.delete(ownerSessions).where(eq(ownerSessions.family, family)).run();
 }
 
-export async function deleteAllOwnerSessions(db: AppDb): Promise<void> {
-  if (!db) return;
-  await db.delete(ownerSessions).run();
-}

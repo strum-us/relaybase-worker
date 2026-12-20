@@ -60,26 +60,6 @@ export function requireMailSession(
 }
 
 /**
- * Bootstrap auth for install-time endpoints (init-db, migrate-db, setup-admin).
- * Allowed only when no owner is configured yet AND the body/secret proves
- * knowledge of AUTH_PEPPER. Once an owner exists, these endpoints require a
- * normal owner session or Cloudflare account proof.
- */
-export async function requirePepperBootstrap(
-  c: Context<{ Bindings: Env }>,
-): Promise<Response | null> {
-  const pepper = c.env.AUTH_PEPPER?.trim() ?? "";
-  if (!pepper) {
-    return c.json({ error: "Unauthorized" }, 401);
-  }
-  const provided = c.req.header("X-Auth-Pepper")?.trim() ?? "";
-  if (!provided || provided !== pepper) {
-    return c.json({ error: "Unauthorized" }, 401);
-  }
-  return null;
-}
-
-/**
  * Cloudflare OAuth access token (`X-Cf-Access-Token`) that can prove this
  * Worker's CF account. Pin order: env `CF_ACCOUNT_ID` → D1
  * `owner_config.cf_account_id` → `cf_grant.account_id` → `GET /accounts`
@@ -106,17 +86,12 @@ export async function requireCfAccountProof(
   return null;
 }
 
-/**
- * init-db / migrate-db auth: console session, CF OAuth account proof
- * (desktop install / upgrade), or AUTH_PEPPER bootstrap (install / reinstall).
- */
+/** init-db / migrate-db auth: console session, or Cloudflare OAuth account proof (install / upgrade). */
 export async function requireSchemaAuth(
   c: Context<{ Bindings: Env }>,
-  _hasOwner?: boolean,
 ): Promise<Response | null> {
   if (!(await requireConsoleSession(c))) return null;
   if (!(await requireCfAccountProof(c))) return null;
-  if (!(await requirePepperBootstrap(c))) return null;
   return c.json({ error: "Unauthorized" }, 401);
 }
 

@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 
 import { oauthLogin, type OwnerLoginTokens } from "./oauth-login.ts";
 import { ownerAccountId, pickOwnerAccount } from "./owner-account.ts";
+import { normalizeCfAccountId } from "../cloudflare/cf-account-id.ts";
 import { CF_GRANT_SQL, OWNER_CONFIG_SQL, sqliteD1 } from "./sqlite-d1.test.ts";
 
 const A = "3adf03d991843094a7343eebc0a98007";
@@ -100,5 +101,16 @@ describe("POST /console/oauth-login", () => {
     const res = await oauthLogin({ CF_ACCOUNT_ID: A }, { cfAccessToken: "  " }, { issue: async () => tokens });
     assert.ok("error" in res);
     assert.equal(res.status, 400);
+  });
+});
+
+describe("normalizeCfAccountId", () => {
+  it("rejects binding placeholder strings", () => {
+    assert.equal(normalizeCfAccountId("cf_account_id"), null);
+    assert.equal(normalizeCfAccountId("CF_ACCOUNT_ID"), null);
+  });
+
+  it("accepts 32-char hex ids", () => {
+    assert.equal(normalizeCfAccountId(A), A);
   });
 });
