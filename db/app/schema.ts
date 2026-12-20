@@ -219,6 +219,23 @@ export const ownerSessions = sqliteTable(
   (t) => [index("owner_sessions_family_idx").on(t.family)],
 );
 
+// ─── Studio keys (Relaybase Studio signs in to this Worker as the owner) ──
+
+/**
+ * Keys the owner issues to Relaybase Studio (`POST /console/studio-keys`).
+ * Studio trades one for an owner session at `POST /console/studio-login`.
+ * Only sha256(key) is kept; the key is shown once.
+ */
+export const studioKeys = sqliteTable("studio_keys", {
+  id: text("id").primaryKey(),
+  keyHash: text("key_hash").notNull().unique(),
+  prefix: text("prefix").notNull(),
+  label: text("label"),
+  createdAt: text("created_at").notNull(),
+  lastUsedAt: text("last_used_at"),
+  revokedAt: text("revoked_at"),
+});
+
 // ─── account state (per-identity settings/UI/draft state, opaque JSON) ────
 // Replaces `~/.relaybase/{scopeId}/{email.json, mail/desktop/ui/*.json,
 // mail/desktop/drafts.json, ...}` so desktop and web read/write the same
@@ -306,6 +323,7 @@ export type WebhookSecretRow = typeof webhookSecrets.$inferSelect;
 export type WebhookFailRow = typeof webhookFails.$inferSelect;
 export type OwnerConfigRow = typeof ownerConfig.$inferSelect;
 export type OwnerSessionRow = typeof ownerSessions.$inferSelect;
+export type StudioKeyRow = typeof studioKeys.$inferSelect;
 export type AppSettingsRow = typeof appSettings.$inferSelect;
 export type InboundEventRow = typeof inboundEvents.$inferSelect;
 export type AccountStateRow = typeof accountState.$inferSelect;

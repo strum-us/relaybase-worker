@@ -6,6 +6,7 @@ import { probeD1Connection } from "./lib/d1/d1-status";
 import { mailAccountState } from "./routes/mail/account-state";
 import { consoleOpsLogs } from "./routes/console/ops-logs";
 import { consoleOwnerAuth } from "./routes/console/owner-auth";
+import { consoleStudioKeys } from "./routes/console/studio-keys";
 import { consoleRebuildMail } from "./routes/console/rebuild-mail";
 import { consoleRegisterOwner } from "./routes/console/register-owner";
 import { consoleSendLogs } from "./routes/console/send-logs";
@@ -103,6 +104,7 @@ app.route("/console/migrate-db", consoleMigrateDb);
 app.route("/console/register-owner", consoleRegisterOwner);
 // Owner login / session / passtoken recovery (public or self-contained auth).
 app.route("/console", consoleOwnerAuth);
+app.route("/console", consoleStudioKeys);
 app.route("/console/mailbox", consoleMailbox);
 app.route("/console/domains", consoleDomains);
 app.route("/console/zones", consoleZones);

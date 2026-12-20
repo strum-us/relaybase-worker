@@ -240,6 +240,19 @@ CREATE UNIQUE INDEX \`draft_attachments_identity_draft_attach_idx\` ON \`draft_a
 CREATE INDEX \`draft_attachments_identity_draft_idx\` ON \`draft_attachments\` (\`identity_key\`,\`draft_id\`);
 `;
 
+const APP_0002 = `CREATE TABLE \`studio_keys\` (
+	\`id\` text PRIMARY KEY NOT NULL,
+	\`key_hash\` text NOT NULL,
+	\`prefix\` text NOT NULL,
+	\`label\` text,
+	\`created_at\` text NOT NULL,
+	\`last_used_at\` text,
+	\`revoked_at\` text
+);
+--> statement-breakpoint
+CREATE UNIQUE INDEX \`studio_keys_key_hash_unique\` ON \`studio_keys\` (\`key_hash\`);
+`;
+
 const LOGS_0001 = `CREATE TABLE IF NOT EXISTS ops_log (
   id TEXT PRIMARY KEY,
   at TEXT NOT NULL,
@@ -331,6 +344,7 @@ CREATE VIRTUAL TABLE IF NOT EXISTS mailbox_fts USING fts5(
 export const MIGRATIONS: Migration[] = [
   { target: "app", name: "0000_normal_terrax", sql: APP_0000 },
   { target: "app", name: "0001_burly_titania", sql: APP_0001 },
+  { target: "app", name: "0002_complete_boomerang", sql: APP_0002 },
   { target: "logs", name: "0001_ops_logs", sql: LOGS_0001 },
   { target: "mail", name: "0001_create_mailbox", sql: MAIL_0001 },
 ];
