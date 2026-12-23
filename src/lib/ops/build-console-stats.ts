@@ -43,6 +43,7 @@ export async function loadSendLogsForRange(
   const { logs } = await listSendLogs(env.INBOUND, {
     limit: 500,
     domain: domain ?? undefined,
+    since,
   });
   return logs.filter((log) => {
     const ts = new Date(log.at).getTime();

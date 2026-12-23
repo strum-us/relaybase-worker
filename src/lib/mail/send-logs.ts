@@ -106,6 +106,9 @@ function summarize(logs: SendLogEntry[]): SendLogSummary {
  * List send logs by listing `sent/_sendlog/*.json` in R2 (newest first by
  * object listing order is not guaranteed, so we sort by `at` after load).
  * No `_index.json` array is maintained. Caps at MAX_LOGS objects listed.
+ *
+ * `since` (epoch ms) skips objects uploaded before it without reading them: a log is written
+ * once, at or after its `at`, so an older upload can't hold a newer entry.
  */
 export async function listSendLogs(
   bucket: R2Bucket,
@@ -113,6 +116,7 @@ export async function listSendLogs(
     limit?: number;
     status?: "all" | "failed" | "success";
     domain?: string;
+    since?: number;
   } = {},
 ): Promise<{ logs: SendLogEntry[]; summary: SendLogSummary }> {
   const limit = Math.min(Math.max(filters.limit ?? 100, 1), MAX_LOGS);
@@ -128,6 +132,7 @@ export async function listSendLogs(
     const keys: string[] = [];
     for (const object of page.objects) {
       if (!isSendLogKey(object.key)) continue;
+      if (filters.since !== undefined && object.uploaded.getTime() < filters.since) continue;
       keys.push(object.key);
     }
     const batchSize = 24;
