@@ -2,12 +2,18 @@ import { Hono } from "hono";
 import type { Env } from "../../env";
 import { requireConsoleSession } from "../../lib/auth/auth";
 import {
+  CLOUDFLARE_NOT_CONNECTED_MESSAGE,
   cloudflareRuntimeConfigured,
   createCloudflareClient,
 } from "../../lib/cloudflare/cloudflare-config";
+import type { CloudflareClient } from "../../lib/cloudflare/cloudflare-client";
+import {
+  setupDomainOnCloudflare,
+  setupErrorText,
+  type DomainSetupResult,
+} from "../../lib/cloudflare/domain-setup";
 import { createAppDb } from "../../../db/app";
 import {
-  clearConflictingMxRecords,
   ensureInboundRouting,
   findConflictingMxRecords,
   listInboundRouting,
@@ -15,7 +21,6 @@ import {
   MxConflictError,
   refreshAllWorkerRules,
   type InboundRoutingResult,
-  type MxConflictRecord,
 } from "../../lib/cloudflare/inbound-routing";
 import { recordRoutingRepairOpsLog } from "../../lib/ops/routing-repair-log";
 import {
@@ -90,90 +95,33 @@ consoleDomains.post("/", async (c) => {
     return c.json({ error: "domain is required" }, 400);
   }
 
-  let cf;
-  let zoneId: string | null = null;
-  let mxConflicts: MxConflictRecord[] = [];
-
+  let cf: CloudflareClient | null = null;
+  let setup: DomainSetupResult = { zoneId: null, mxConflicts: [], warnings: [] };
   try {
     cf = await createCloudflareClient(c.env);
-    let zone = await cf.getZoneForDomain(domain);
-    if (!zone) {
-      try {
-        zone = await cf.createZone(domain);
-      } catch {
-        // Token may lack Zone Create — enrich after D1 add will show ZONE_NOT_FOUND.
-      }
-    }
-    zoneId = zone?.id ?? null;
-  } catch {
-    // ignore when the Worker has no Cloudflare grant or resolve fails
+  } catch (error) {
+    setup.warnings.push({
+      step: "connection",
+      error: setupErrorText(error, CLOUDFLARE_NOT_CONNECTED_MESSAGE),
+    });
+  }
+  if (cf) {
+    setup = await setupDomainOnCloudflare(cf, domain, {
+      forceMxResolve: body.forceMxResolve === true,
+    });
   }
 
-  if (cf && zoneId) {
-    try {
-      mxConflicts = await findConflictingMxRecords(cf, zoneId, domain);
-      if (mxConflicts.length > 0) {
-        if (body.forceMxResolve === true) {
-          await clearConflictingMxRecords(cf, zoneId, domain);
-          try {
-            await cf.enableEmailRouting(zoneId);
-          } catch {
-            // ignore if already enabled
-          }
-        } else {
-          const data = await addDomain(
-            createAppDb(c.env.RELAYBASE_DB),
-            domain,
-          );
-          const summaries = listDomainSummaries(data);
-          return c.json(
-            createMxConflictErrorPayload(domain, zoneId, mxConflicts, summaries),
-            409,
-          );
-        }
-      } else {
-        try {
-          const routing = await cf.getEmailRoutingSettings(zoneId);
-          if (!routing.enabled) {
-            await cf.enableEmailRouting(zoneId);
-          }
-        } catch (err) {
-          if (err instanceof Error && err.message.includes(`[2008]`)) {
-            const conflicts = await findConflictingMxRecords(
-              cf,
-              zoneId,
-              domain,
-            );
-            const data = await addDomain(
-              createAppDb(c.env.RELAYBASE_DB),
-              domain,
-            );
-            const summaries = listDomainSummaries(data);
-            return c.json(
-              createMxConflictErrorPayload(domain, zoneId, conflicts, summaries),
-              409,
-            );
-          }
-        }
-      }
-    } catch (err) {
-      if (err instanceof MxConflictError) {
-        const data = await addDomain(
-          createAppDb(c.env.RELAYBASE_DB),
-          domain,
-        );
-        const summaries = listDomainSummaries(data);
-        return c.json(
-          createMxConflictErrorPayload(
-            err.domain,
-            zoneId,
-            err.mxConflicts,
-            summaries,
-          ),
-          409,
-        );
-      }
-    }
+  if (setup.mxConflicts.length > 0) {
+    const data = await addDomain(createAppDb(c.env.RELAYBASE_DB), domain);
+    return c.json(
+      createMxConflictErrorPayload(
+        domain,
+        setup.zoneId,
+        setup.mxConflicts,
+        listDomainSummaries(data),
+      ),
+      409,
+    );
   }
 
   try {
@@ -190,6 +138,7 @@ consoleDomains.post("/", async (c) => {
       onboarding:
         summaries.find((d) => d.domain === domain)?.onboarding ?? null,
       message: `Added ${domain}.`,
+      warnings: setup.warnings,
     });
   } catch (error) {
     const message = error instanceof Error ? error.message : "Failed";

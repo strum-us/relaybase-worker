@@ -2,23 +2,23 @@ import {
   SendingOnboardApiMissingError,
   type CfDnsRecord,
   type CloudflareClient,
-} from "./cloudflare-client";
+} from "./cloudflare-client.ts";
 import {
   CF_WORKERS_PAID_REQUIRED_CODE,
   CF_GRANT_PERMISSION_ERROR_CODE,
   cloudflareSendErrorBody,
   isCloudflarePlanError,
   isCloudflarePermissionError,
-} from "./cloudflare-api-hints";
-import { isSendingOwnedDnsRecord } from "./sending-onboard-dns";
+} from "./cloudflare-api-hints.ts";
+import { isSendingOwnedDnsRecord } from "./sending-onboard-dns.ts";
 import {
   collectSendingHealth,
   sendingDashboardUrl,
   sendingRowMatchesDomain,
   type SendingHealthDomain,
-} from "./sending-health";
+} from "./sending-health.ts";
 
-export { isSendingOwnedDnsRecord } from "./sending-onboard-dns";
+export { isSendingOwnedDnsRecord } from "./sending-onboard-dns.ts";
 
 export type SendingDnsConflict = {
   id: string;
@@ -127,6 +127,14 @@ export async function onboardSendingDomain(
   const zoneId = await cf.resolveZoneId(domain);
   if (!zoneId) {
     return { ok: false, code: "no_zone", domain, error: NO_ZONE_ERROR };
+  }
+
+  // Already on: its cf-bounce records are Email Sending's own, nothing to replace.
+  const current = await collectSendingHealth([domain], cf, {
+    accountId: opts.accountId,
+  });
+  if (current.domains[0]?.status === "ready") {
+    return { ok: true, domain: current.domains[0] };
   }
 
   const records = await listSendingDnsConflicts(cf, zoneId, domain);
