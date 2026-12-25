@@ -13,18 +13,21 @@ import {
 } from "../lib/catalog/catalog-store";
 import {
   ackInboxNotifications,
-  getInboxAttachmentResult,
   getInboxMessageForDomains,
   inboxCountsForDomains,
   listInboxForDomains,
   listInboxNotificationsForDomains,
+  mailBelongsToAccount,
   searchInboxForDomains,
   setInboxReadStateMultiDomain,
 } from "../lib/mail/list-inbox";
 import { MIN_SEARCH_QUERY_LENGTH } from "../lib/mail/inbound-search";
-import { serializeInboundListItem } from "../lib/mail/inbound-serialize";
+import { getMailAttachment, getMailMessage } from "../lib/mail/mailbox-store";
+import { serializeInboundListItem, serializeSentMessage } from "../lib/mail/inbound-serialize";
 import { sendMailMessage, type SendMailBody } from "../lib/mail/send-message";
 import { listMailboxPage } from "../../db/mail/messages";
+import { searchMailbox } from "../../db/mail/search";
+import { createPushRouter } from "./push-router";
 import { createCloudflareClient } from "../lib/cloudflare/cloudflare-config";
 import {
   collectSendingHealth,
@@ -173,24 +176,17 @@ mobile.get("/mailbox", async (c) => {
   });
 });
 
-/** Inbox list across all mobile-enabled domains (Gmail "all inboxes"). */
+/** The teammate's inbox, newest first. `?before=` takes the previous page's `nextBefore`. */
 mobile.get("/inbox", async (c) => {
   const domains = c.get("mobileDomains");
   const authEmail = c.get("authEmail");
-  const account =
-    c.req.query("account")?.trim().toLowerCase() ||
-    authEmail ||
-    undefined;
   const limit = Number(c.req.query("limit") ?? "50");
   const page = await listInboxForDomains(c.env, domains, {
-    account,
+    account: authEmail,
     limit: Number.isFinite(limit) ? limit : 50,
+    before: c.req.query("before")?.trim() || undefined,
   });
-  return c.json({
-    messages: page.messages,
-    total: page.total,
-    unread: page.unread,
-  });
+  return c.json(page);
 });
 
 /**
@@ -275,10 +271,10 @@ function rowToInboundMeta(row: {
   };
 }
 
-/** Per-address total/unread counts across mobile-enabled domains. */
+/** Total/unread counts of the teammate's address. */
 mobile.get("/inbox/counts", async (c) => {
   const domains = c.get("mobileDomains");
-  const counts = await inboxCountsForDomains(c.env, domains);
+  const counts = await inboxCountsForDomains(c.env, domains, c.get("authEmail"));
   return c.json(counts);
 });
 
@@ -298,19 +294,24 @@ mobile.post("/inbox/read", async (c) => {
   if (typeof body.read !== "boolean") {
     return c.json({ error: "read must be a boolean" }, 400);
   }
-  const result = await setInboxReadStateMultiDomain(c.env, domains, ids, body.read);
+  const result = await setInboxReadStateMultiDomain(
+    c.env,
+    domains,
+    ids,
+    body.read,
+    c.get("authEmail"),
+  );
   return c.json(result);
 });
 
-/** Message detail. Optional `?domain=` scopes the lookup to one domain. */
+/** Message detail. Only messages addressed to the teammate are found. */
 mobile.get("/inbox/:id", async (c) => {
   const domains = c.get("mobileDomains");
-  const domainHint = c.req.query("domain")?.trim().toLowerCase();
-  const lookupDomains = domainHint ? [domainHint] : domains;
   const message = await getInboxMessageForDomains(
     c.env,
-    lookupDomains,
+    domains,
     c.req.param("id"),
+    c.get("authEmail"),
   );
   if (!message) {
     return c.json({ error: "Message not found" }, 404);
@@ -318,34 +319,43 @@ mobile.get("/inbox/:id", async (c) => {
   return c.json({ message });
 });
 
-/** Attachment download. Requires `?domain=`. */
-mobile.get("/inbox/:id/attachments/:attachmentId", async (c) => {
-  const domains = c.get("mobileDomains");
-  const domain = c.req.query("domain")?.trim().toLowerCase();
-  if (!domain || !domains.includes(domain)) {
-    return c.json({ error: "domain query parameter is required" }, 400);
-  }
-  const result = await getInboxAttachmentResult(c.env, {
-    domain,
-    messageId: c.req.param("id"),
-    attachmentId: c.req.param("attachmentId"),
-  });
-  if (!result) {
-    return c.json({ error: "Attachment not found" }, 404);
-  }
+function attachmentResponse(result: NonNullable<Awaited<ReturnType<typeof getMailAttachment>>>) {
   const encoded = encodeURIComponent(result.meta.filename);
   return new Response(result.body, {
     headers: {
       "Content-Type": result.meta.contentType,
-      "Content-Disposition": `${result.meta.disposition === "inline" ? "inline" : "attachment"}; filename="${result.meta.filename}"; filename*=UTF-8''${encoded}`,
+      "Content-Disposition": `${result.meta.disposition === "inline" ? "inline" : "attachment"}; filename="${result.meta.filename.replace(/[^\x20-\x7e]|["\\]/g, "_")}"; filename*=UTF-8''${encoded}`,
       "Cache-Control": "private, max-age=3600",
     },
   });
-});
+}
 
-/** Sent history for the authenticated account (read from D1 mailbox_messages
- * kind=sent, scoped to the account's To+Cc membership). Ops log stays on
- * `/console/send-logs`. */
+/** Attachment download of a message the teammate received or sent. Requires `?domain=`. */
+for (const [path, kind] of [
+  ["/inbox", "inbound"],
+  ["/sent", "sent"],
+] as const) {
+  mobile.get(`${path}/:id/attachments/:attachmentId`, async (c) => {
+    const domain = c.req.query("domain")?.trim().toLowerCase();
+    if (!domain || !c.get("mobileDomains").includes(domain)) {
+      return c.json({ error: "domain query parameter is required" }, 400);
+    }
+    const messageId = c.req.param("id");
+    const mine = await mailBelongsToAccount(c.env, kind, domain, messageId, c.get("authEmail"));
+    const result = mine
+      ? await getMailAttachment(c.env.INBOUND, kind, {
+          domain,
+          messageId,
+          attachmentId: c.req.param("attachmentId"),
+        })
+      : null;
+    if (!result) return c.json({ error: "Attachment not found" }, 404);
+    return attachmentResponse(result);
+  });
+}
+
+/** Mail the teammate sent (D1 mailbox_messages kind=sent, From = their address),
+ * or a full-text search of it with `?q=`. Ops log stays on `/console/send-logs`. */
 mobile.get("/sent", async (c) => {
   const domains = c.get("mobileDomains");
   const authEmail = c.get("authEmail");
@@ -357,28 +367,38 @@ mobile.get("/sent", async (c) => {
   const limit = Number(c.req.query("limit") ?? "50");
   const before = c.req.query("before")?.trim() || undefined;
 
-  const collected: Array<ReturnType<typeof rowToSentItem>> = [];
-  let total = 0;
-  for (const domain of domains) {
-    const normalized = domain.trim().toLowerCase();
-    if (!normalized) continue;
-    const page = await listMailboxPage(mailDb, {
-      kind: "sent",
-      domain: normalized,
-      account: authEmail,
-      limit: Number.isFinite(limit) ? limit : 50,
-      before,
-    });
-    total += page.total;
-    for (const row of page.rows) collected.push(rowToSentItem(row));
-  }
-  collected.sort((a, b) => b.sentAt.localeCompare(a.sentAt));
-  const sliced = collected.slice(0, Number.isFinite(limit) ? limit : 50);
+  const q = c.req.query("q")?.trim() ?? "";
+
+  const scope = {
+    kind: "sent" as const,
+    from: authEmail,
+    limit: Number.isFinite(limit) ? limit : 50,
+    before,
+  };
+  // One account, so one domain (none when the address is switched off).
+  const domain = domains[0]?.trim().toLowerCase();
+  if (!domain) return c.json({ sent: [], total: 0, nextBefore: null, hasMore: false });
+  const page =
+    q.length >= MIN_SEARCH_QUERY_LENGTH
+      ? await searchMailbox(mailDb, { ...scope, domains: [domain], q })
+      : await listMailboxPage(mailDb, { ...scope, domain });
   return c.json({
-    sent: sliced,
-    total,
-    hasMore: total > sliced.length,
+    sent: page.rows.map(rowToSentItem),
+    total: page.total,
+    nextBefore: page.nextBefore,
+    hasMore: page.hasMore,
   });
+});
+
+/** Sent message detail. Same shape as GET /mail/sent/:id. */
+mobile.get("/sent/:id", async (c) => {
+  for (const domain of c.get("mobileDomains")) {
+    const message = await getMailMessage(c.env.INBOUND, "sent", domain, c.req.param("id"));
+    if (message && message.fromEmail.trim().toLowerCase() === c.get("authEmail")) {
+      return c.json({ message: serializeSentMessage(message) });
+    }
+  }
+  return c.json({ error: "Message not found" }, 404);
 });
 
 function rowToSentItem(row: {
@@ -435,19 +455,31 @@ mobile.post("/send", async (c) => {
     );
   }
 
+  // An attachment taken from a stored message must come from the teammate's own mail.
+  for (const { source } of body.attachments ?? []) {
+    if (!source) continue;
+    const domain = String(source.domain ?? "").trim().toLowerCase();
+    const mine =
+      (source.kind === "inbound" || source.kind === "sent") &&
+      c.get("mobileDomains").includes(domain) &&
+      (await mailBelongsToAccount(c.env, source.kind, domain, source.messageId, from));
+    if (!mine) return c.json({ error: "Attachment not found" }, 404);
+  }
+
   const result = await sendMailMessage(c.env, body, "mobile", {
     waitUntil: (promise) => c.executionCtx.waitUntil(promise),
   });
   return result.response;
 });
 
-/** Polling surface for new mail across mobile-enabled domains. */
+/** Polling surface for new mail to the teammate's address. */
 mobile.get("/notifications", async (c) => {
   const domains = c.get("mobileDomains");
   const limit = Number(c.req.query("limit") ?? "25");
   const events = await listInboxNotificationsForDomains(
     c.env,
     domains,
+    c.get("authEmail"),
     Number.isFinite(limit) ? limit : 25,
   );
   return c.json({ events });
@@ -462,6 +494,15 @@ mobile.get("/notifications", async (c) => {
 mobile.route(
   "/account-state",
   createAccountStateRouter(async (c) => foldMobileIdentity(c.env, c.get("authEmail"))),
+);
+
+/** The teammate's phones (see push-router.ts). */
+mobile.route(
+  "/push",
+  createPushRouter(async (c) => {
+    const email = c.get("authEmail") as string;
+    return { identityKey: `team:${email}`, email };
+  }),
 );
 
 /** Ack pending events for one domain. Body: `{ domain, ids }`. */
@@ -481,7 +522,7 @@ mobile.post("/notifications/ack", async (c) => {
   if (!ids?.length) {
     return c.json({ error: "ids must be a non-empty array" }, 400);
   }
-  const acked = await ackInboxNotifications(c.env, domain, ids);
+  const acked = await ackInboxNotifications(c.env, domain, ids, c.get("authEmail"));
   return c.json({ acked });
 });
 

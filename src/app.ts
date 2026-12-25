@@ -32,6 +32,7 @@ import { mailBootstrap } from "./routes/mail/bootstrap";
 import { mailAddresses } from "./routes/mail/addresses";
 import { mailFavicon } from "./routes/mail/favicon";
 import { mailInbox } from "./routes/mail/inbox";
+import { mailPush } from "./routes/mail/push";
 import { mailSend } from "./routes/mail/send";
 import { mailSendingHealth } from "./routes/mail/sending-health";
 import { mailSent } from "./routes/mail/sent";
@@ -124,8 +125,9 @@ app.route("/mail/send", mailSend);
 app.route("/mail/sent", mailSent);
 app.route("/mail/favicon", mailFavicon);
 app.route("/mail/account-state", mailAccountState);
+app.route("/mail/push", mailPush);
 
-// Flutter mobile app (mobile-password auth). Peer to /v1/*.
+// Teammate mail, web and iPhone app (mobile-password auth). Peer to /v1/*.
 app.route("/mobile", mobile);
 
 app.route("/v1/inbox", v1Inbox);

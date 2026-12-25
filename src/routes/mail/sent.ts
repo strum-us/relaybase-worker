@@ -12,6 +12,7 @@ import {
 import {
   searchMailbox,
 } from "../../../db/mail/search";
+import { serializeSentMessage } from "../../lib/mail/inbound-serialize";
 import { MIN_SEARCH_QUERY_LENGTH } from "../../lib/mail/inbound-search";
 
 const mailSent = new Hono<{ Bindings: Env }>();
@@ -119,26 +120,7 @@ mailSent.get("/:id", async (c) => {
     return c.json({ error: "Message not found" }, 404);
   }
 
-  return c.json({
-    message: {
-      key: message.id,
-      fromEmail: message.fromEmail,
-      fromName: message.fromName ?? null,
-      toEmail: message.toEmail,
-      toEmails: message.toEmails?.length ? message.toEmails : [message.toEmail],
-      ccEmails: message.ccEmails ?? [],
-      subject: message.subject,
-      sentAt: message.receivedAt,
-      bodyPreview: message.bodyPreview,
-      bodyText: message.bodyText,
-      bodyHtml: message.bodyHtml,
-      messageId: message.messageId,
-      inReplyTo: message.inReplyTo ?? null,
-      references: message.references ?? null,
-      size: message.size,
-      attachments: message.attachments,
-    },
-  });
+  return c.json({ message: serializeSentMessage(message) });
 });
 
 mailSent.get("/:id/attachments/:attachmentId", async (c) => {

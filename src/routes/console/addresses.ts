@@ -20,6 +20,7 @@ import {
   updateAddress,
   upsertAddresses,
 } from "../../lib/catalog/catalog-store";
+import { deleteTeammatePushDevices } from "../../lib/push/push-devices";
 import {
   clearAccountMobileConfig,
   getAccountMobileConfig,
@@ -353,6 +354,7 @@ consoleAddresses.post("/mobile-password", async (c) => {
     createAppDb(c.env.RELAYBASE_DB),
     email,
   );
+  await deleteTeammatePushDevices(c.env.RELAYBASE_DB, email);
   return c.json({
     password,
     hasPassword: true,
@@ -369,6 +371,7 @@ consoleAddresses.delete("/mobile-password", async (c) => {
     return c.json({ error: "email is required" }, 400);
   }
   await clearAccountMobileConfig(createAppDb(c.env.RELAYBASE_DB), email);
+  await deleteTeammatePushDevices(c.env.RELAYBASE_DB, email);
   return c.json({ hasPassword: false, updatedAt: null });
 });
 

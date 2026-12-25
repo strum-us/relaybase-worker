@@ -4,18 +4,8 @@ import { handleInboundEmail } from "./inbound";
 import { runInboundIndexCron } from "./lib/mail/inbound-index-cron";
 import { UPDATE_CRON } from "./lib/update/cron";
 import { runScheduledUpdate } from "./lib/update/schedule";
-import { enqueueInboundEvent } from "./lib/mail/inbound-events";
+import { dispatchInboundEvent } from "./lib/mail/inbound-events";
 import { recordOpsLog } from "./lib/ops/ops-logs";
-import { deliverWebhooks } from "./lib/catalog/webhooks";
-import { createAppDb, type AppDb } from "../db/app";
-
-async function dispatchInboundEvent(
-  db: AppDb,
-  record: Awaited<ReturnType<typeof handleInboundEmail>>["record"],
-): Promise<void> {
-  const event = await enqueueInboundEvent(db, record);
-  await deliverWebhooks(db, record.domain, event);
-}
 
 export default {
   fetch: app.fetch,
@@ -47,7 +37,7 @@ export default {
     try {
       const { record, created } = await handleInboundEmail(message, env);
       if (created) {
-        ctx.waitUntil(dispatchInboundEvent(createAppDb(env.RELAYBASE_DB), record));
+        ctx.waitUntil(dispatchInboundEvent(env, record));
       }
     } catch (error) {
       console.error("Failed to store inbound email", error);

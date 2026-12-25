@@ -11,6 +11,8 @@ export type MailboxListFilters = {
   limit?: number;
   /** Restrict to messages addressed to this account (To + Cc membership). */
   account?: string;
+  /** Restrict to messages sent from this address (Sent of one account). */
+  from?: string;
 };
 
 export type MailboxListPage = {
@@ -336,6 +338,7 @@ export async function listMailboxPage(
   );
   const cursor = parseMailboxCursor(filters.before);
   const account = filters.account?.trim().toLowerCase() || null;
+  const from = filters.from?.trim().toLowerCase() || null;
   const raw: D1Database = db.$client;
 
   const conditions = ["kind = ?", "domain = ?"];
@@ -343,6 +346,10 @@ export async function listMailboxPage(
   if (account) {
     conditions.push("(',' || recipients || ',') LIKE ?");
     params.push(`%,${account},%`);
+  }
+  if (from) {
+    conditions.push("lower(from_email) = ?");
+    params.push(from);
   }
   if (cursor) {
     if (cursor.id) {
@@ -368,9 +375,10 @@ export async function listMailboxPage(
 
   const countSql = `SELECT COUNT(*) AS total FROM mailbox_messages WHERE kind = ? AND domain = ?${
     account ? " AND (',' || recipients || ',') LIKE ?" : ""
-  }`;
+  }${from ? " AND lower(from_email) = ?" : ""}`;
   const countParams: (string | number)[] = [filters.kind, domain];
   if (account) countParams.push(`%,${account},%`);
+  if (from) countParams.push(from);
 
   const unreadSql =
     filters.kind === "inbound"
@@ -440,4 +448,29 @@ export async function mailboxPruneIds(
     .bind(kind, domain, keep)
     .all<{ id: string }>();
   return (rows.results ?? []).map((row) => row.id);
+}
+
+/** Of `ids`, the inbound messages addressed to `account` (To + Cc membership). */
+export async function inboundIdsForAccount(
+  db: MailDb,
+  ids: string[],
+  account: string,
+): Promise<Set<string>> {
+  const out = new Set<string>();
+  if (!db || ids.length === 0) return out;
+  const raw: D1Database = db.$client;
+  // D1 binds at most 100 parameters per statement.
+  for (let i = 0; i < ids.length; i += 90) {
+    const chunk = ids.slice(i, i + 90);
+    const rows = await raw
+      .prepare(
+        `SELECT id FROM mailbox_messages
+         WHERE kind = 'inbound' AND id IN (${chunk.map(() => "?").join(",")})
+           AND instr(',' || recipients || ',', ?) > 0`,
+      )
+      .bind(...chunk, `,${account.trim().toLowerCase()},`)
+      .all<{ id: string }>();
+    for (const row of rows.results ?? []) out.add(row.id);
+  }
+  return out;
 }

@@ -238,6 +238,37 @@ export const studioKeys = sqliteTable("studio_keys", {
   revokedAt: text("revoked_at"),
 });
 
+// ─── phones that ring for new mail ───────────────────────────────────────
+
+/**
+ * One row per phone and signed-in identity ("owner" or "team:{email}").
+ * `handle` is the Relaybase push relay's opaque name for the phone and
+ * `encKey` the key only this Worker and the phone hold: the relay passes on
+ * ciphertext. See src/lib/push/.
+ */
+export const pushDevices = sqliteTable(
+  "push_devices",
+  {
+    id: text("id").primaryKey(), // `${identityKey}:${deviceId}`
+    identityKey: text("identity_key").notNull(),
+    /** Teammate's address; NULL = owner (every address switched on in the mailbox). */
+    email: text("email"),
+    deviceId: text("device_id").notNull(),
+    platform: text("platform").notNull(),
+    name: text("name"),
+    relay: text("relay").notNull(),
+    handle: text("handle").notNull(),
+    encKey: text("enc_key").notNull(),
+    /** JSON array of addresses this phone does not ring for. */
+    mutedJson: text("muted_json").notNull().default("[]"),
+    createdAt: text("created_at").notNull(),
+    seenAt: text("seen_at").notNull(),
+    lastPushAt: text("last_push_at"),
+    lastError: text("last_error"),
+  },
+  (t) => [index("push_devices_identity_idx").on(t.identityKey)],
+);
+
 // ─── account state (per-identity settings/UI/draft state, opaque JSON) ────
 // Replaces `~/.relaybase/{scopeId}/{email.json, mail/desktop/ui/*.json,
 // mail/desktop/drafts.json, ...}` so desktop and web read/write the same
@@ -326,6 +357,7 @@ export type WebhookFailRow = typeof webhookFails.$inferSelect;
 export type OwnerConfigRow = typeof ownerConfig.$inferSelect;
 export type OwnerSessionRow = typeof ownerSessions.$inferSelect;
 export type StudioKeyRow = typeof studioKeys.$inferSelect;
+export type PushDeviceRow = typeof pushDevices.$inferSelect;
 export type AppSettingsRow = typeof appSettings.$inferSelect;
 export type InboundEventRow = typeof inboundEvents.$inferSelect;
 export type AccountStateRow = typeof accountState.$inferSelect;

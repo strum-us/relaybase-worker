@@ -13,6 +13,8 @@ export type MailboxSearchOptions = {
   before?: string;
   /** Restrict to messages addressed to this account (To + Cc membership). */
   account?: string;
+  /** Restrict to messages sent from this address (Sent of one account). */
+  from?: string;
 };
 
 export type MailboxSearchPage = {
@@ -120,6 +122,11 @@ export async function searchMailbox(
   if (account) {
     conditions.push(`(',' || mailbox_messages.recipients || ',') LIKE ?`);
     baseParams.push(`%,${account},%`);
+  }
+  const from = options.from?.trim().toLowerCase();
+  if (from) {
+    conditions.push("lower(mailbox_messages.from_email) = ?");
+    baseParams.push(from);
   }
 
   const joinFrom = `${TABLE} INNER JOIN mailbox_messages ON ${TABLE}.id = mailbox_messages.id`;

@@ -53,3 +53,25 @@ export function serializeInboundMessage(message: InboundEmailMeta) {
     })),
   };
 }
+
+/** Sent message detail (GET /mail/sent/:id and /mobile/sent/:id). */
+export function serializeSentMessage(message: InboundEmailMeta) {
+  return {
+    key: message.id,
+    fromEmail: message.fromEmail,
+    fromName: message.fromName ?? null,
+    toEmail: message.toEmail,
+    toEmails: message.toEmails?.length ? message.toEmails : [message.toEmail],
+    ccEmails: message.ccEmails ?? [],
+    subject: message.subject,
+    sentAt: message.receivedAt,
+    bodyPreview: message.bodyPreview,
+    bodyText: message.bodyText,
+    bodyHtml: message.bodyHtml,
+    messageId: message.messageId,
+    inReplyTo: message.inReplyTo ?? null,
+    references: message.references ?? null,
+    size: message.size,
+    attachments: message.attachments,
+  };
+}

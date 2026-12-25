@@ -253,6 +253,26 @@ const APP_0002 = `CREATE TABLE \`studio_keys\` (
 CREATE UNIQUE INDEX \`studio_keys_key_hash_unique\` ON \`studio_keys\` (\`key_hash\`);
 `;
 
+const APP_0003 = `CREATE TABLE \`push_devices\` (
+	\`id\` text PRIMARY KEY NOT NULL,
+	\`identity_key\` text NOT NULL,
+	\`email\` text,
+	\`device_id\` text NOT NULL,
+	\`platform\` text NOT NULL,
+	\`name\` text,
+	\`relay\` text NOT NULL,
+	\`handle\` text NOT NULL,
+	\`enc_key\` text NOT NULL,
+	\`muted_json\` text DEFAULT '[]' NOT NULL,
+	\`created_at\` text NOT NULL,
+	\`seen_at\` text NOT NULL,
+	\`last_push_at\` text,
+	\`last_error\` text
+);
+--> statement-breakpoint
+CREATE INDEX \`push_devices_identity_idx\` ON \`push_devices\` (\`identity_key\`);
+`;
+
 const LOGS_0001 = `CREATE TABLE IF NOT EXISTS ops_log (
   id TEXT PRIMARY KEY,
   at TEXT NOT NULL,
@@ -345,6 +365,7 @@ export const MIGRATIONS: Migration[] = [
   { target: "app", name: "0000_normal_terrax", sql: APP_0000 },
   { target: "app", name: "0001_burly_titania", sql: APP_0001 },
   { target: "app", name: "0002_complete_boomerang", sql: APP_0002 },
+  { target: "app", name: "0003_push_devices", sql: APP_0003 },
   { target: "logs", name: "0001_ops_logs", sql: LOGS_0001 },
   { target: "mail", name: "0001_create_mailbox", sql: MAIL_0001 },
 ];

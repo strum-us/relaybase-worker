@@ -1,22 +1,13 @@
 import type { Env } from "../../env";
-import { createAppDb, type AppDb } from "../../../db/app";
+import { createAppDb } from "../../../db/app";
 import { createMailDb } from "../../../db/mail";
 import { readMailbox } from "../catalog/catalog-store";
-import { enqueueInboundEvent } from "./inbound-events";
-import { storeInboundMail, type InboundEmailMeta } from "./mailbox-store";
-import { deliverWebhooks } from "../catalog/webhooks";
+import { dispatchInboundEvent } from "./inbound-events";
+import { storeInboundMail } from "./mailbox-store";
 import { selectLocalInboundRecipients } from "./local-deliver-select";
 
 export type LocalDeliverWaitUntil = (promise: Promise<unknown>) => void;
 export { selectLocalInboundRecipients };
-
-async function dispatchLocalInboundEvent(
-  db: AppDb,
-  record: InboundEmailMeta,
-): Promise<void> {
-  const event = await enqueueInboundEvent(db, record);
-  await deliverWebhooks(db, record.domain, event);
-}
 
 /**
  * After a successful outbound send, ingest a copy into each local
@@ -75,7 +66,7 @@ export async function deliverToLocalInboxes(
           mailDb,
         );
         if (!created) continue;
-        const notify = dispatchLocalInboundEvent(appDb, record);
+        const notify = dispatchInboundEvent(env, record);
         if (params.waitUntil) {
           params.waitUntil(
             notify.catch((error) => {

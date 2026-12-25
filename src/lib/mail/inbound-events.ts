@@ -1,5 +1,8 @@
+import type { Env } from "../../env";
 import type { InboundEmailMeta } from "./mailbox-store";
-import type { AppDb } from "../../../db/app";
+import { deliverWebhooks } from "../catalog/webhooks";
+import { pushInboundMail } from "../push/push-inbound";
+import { createAppDb, type AppDb } from "../../../db/app";
 import {
   ackPendingEventRows as dbAckPendingEventRows,
   enqueueInboundEventRow as dbEnqueueInboundEventRow,
@@ -46,6 +49,21 @@ export async function enqueueInboundEvent(
   await dbEnqueueInboundEventRow(db, event);
 
   return event;
+}
+
+/**
+ * Tell everyone about one newly stored message: the poll queue, webhooks and
+ * phones. Phones do not wait for webhooks, which retry for up to 21 seconds.
+ */
+export async function dispatchInboundEvent(
+  env: Env,
+  record: InboundEmailMeta,
+): Promise<void> {
+  const db = createAppDb(env.RELAYBASE_DB);
+  await Promise.all([
+    pushInboundMail({ app: env.RELAYBASE_DB, mail: env.RELAYBASE_MAIL }, record),
+    enqueueInboundEvent(db, record).then((event) => deliverWebhooks(db, record.domain, event)),
+  ]);
 }
 
 export async function listPendingEvents(

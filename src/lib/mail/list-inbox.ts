@@ -9,10 +9,12 @@ import {
 import {
   getInboundAttachment,
   getMailMessage,
+  loadThinMeta,
   setMailReadState,
   type InboundEmailMeta,
 } from "./mailbox-store";
 import {
+  inboundIdsForAccount,
   listMailboxPage,
   mailboxAddressCounts,
   type MailboxListPage,
@@ -21,6 +23,7 @@ import {
   searchMailbox,
   type MailboxSearchPage,
 } from "../../../db/mail/search";
+import { mailRecipients } from "../push/push-inbound";
 import {
   serializeInboundListItem,
   serializeInboundMessage,
@@ -33,12 +36,16 @@ export type ListInboxOptions = {
   /** Filter to a single recipient address (lowercased). */
   account?: string;
   limit?: number;
+  /** Cursor from `nextBefore`. */
+  before?: string;
 };
 
 export type InboxListPage = {
   messages: InboxListItem[];
   total: number;
   unread: number;
+  nextBefore: string | null;
+  hasMore: boolean;
 };
 
 function rowToInboundMeta(
@@ -90,6 +97,7 @@ export async function listInboxForDomains(
   const collected: InboundEmailMeta[] = [];
   let total = 0;
   let unread = 0;
+  let hasMore = false;
   for (const domain of domains) {
     const normalized = domain.trim().toLowerCase();
     if (!normalized) continue;
@@ -99,7 +107,9 @@ export async function listInboxForDomains(
       domain: normalized,
       account,
       limit,
+      before: options.before,
     });
+    hasMore ||= page.hasMore;
     total += page.total;
     unread += page.unread;
     for (const row of page.rows) {
@@ -108,10 +118,15 @@ export async function listInboxForDomains(
   }
 
   collected.sort((a, b) => b.receivedAt.localeCompare(a.receivedAt));
+  const shown = collected.slice(0, limit);
+  hasMore ||= collected.length > shown.length;
+  const last = shown[shown.length - 1];
   return {
-    messages: collected.slice(0, limit).map(serializeInboundListItem),
+    messages: shown.map(serializeInboundListItem),
     total,
     unread,
+    nextBefore: hasMore && last ? `${last.receivedAt}|${last.id}` : null,
+    hasMore,
   };
 }
 
@@ -137,10 +152,11 @@ export async function searchInboxForDomains(
   });
 }
 
-/** Per-address total/unread counts across the supplied domains. */
+/** Total/unread counts of one address (a teammate never sees the others). */
 export async function inboxCountsForDomains(
   env: Env,
   domains: string[],
+  account: string,
 ): Promise<{
   counts: Record<string, { total: number; unread: number }>;
   totalAll: number;
@@ -155,6 +171,7 @@ export async function inboxCountsForDomains(
     if (!normalized || !mailDb) continue;
     const byAddress = await mailboxAddressCounts(mailDb, "inbound", normalized);
     for (const [address, c] of Object.entries(byAddress)) {
+      if (address !== account) continue;
       const bucket = counts[address] ?? { total: 0, unread: 0 };
       bucket.total += c.total;
       bucket.unread += c.unread;
@@ -181,22 +198,37 @@ export async function getInboxMessage(
 }
 
 /**
- * Look up a message within a set of domains only (mobile scope). Tries each
- * domain in order and returns the first hit so a request scoped to
- * mobile-enabled domains can never leak a message from a disabled domain.
+ * Look up a message for one teammate: within their domains, and only when it is
+ * addressed to their account. Anyone else's message reads as not found.
  */
 export async function getInboxMessageForDomains(
   env: Env,
   domains: string[],
   id: string,
+  account: string,
 ): Promise<InboxMessage | null> {
   for (const domain of domains) {
     const normalized = domain.trim().toLowerCase();
     if (!normalized) continue;
     const message = await getMailMessage(env.INBOUND, "inbound", normalized, id);
-    if (message) return serializeInboundMessage(message);
+    if (message && mailRecipients(message).includes(account)) return serializeInboundMessage(message);
   }
   return null;
+}
+
+/** True when the stored message may be read by `account`: addressed to it, or sent by it. */
+export async function mailBelongsToAccount(
+  env: Env,
+  kind: "inbound" | "sent",
+  domain: string,
+  id: string,
+  account: string,
+): Promise<boolean> {
+  const meta = await loadThinMeta(env.INBOUND, kind, domain.trim().toLowerCase(), id);
+  if (!meta) return false;
+  return kind === "sent"
+    ? meta.fromEmail.trim().toLowerCase() === account
+    : mailRecipients(meta).includes(account);
 }
 
 export async function getInboxAttachmentResult(
@@ -216,6 +248,7 @@ export async function setInboxReadStateMultiDomain(
   domains: string[],
   ids: string[],
   read: boolean,
+  account: string,
 ): Promise<{ updated: string[] }> {
   const readAt = read ? new Date().toISOString() : null;
   const mailDb = createMailDb(env.RELAYBASE_MAIL);
@@ -230,8 +263,7 @@ export async function setInboxReadStateMultiDomain(
     // Try each pending id against this domain's thin meta.
     const resolved: string[] = [];
     for (const id of idSet) {
-      const message = await getMailMessage(env.INBOUND, "inbound", normalized, id);
-      if (message) resolved.push(id);
+      if (await mailBelongsToAccount(env, "inbound", normalized, id, account)) resolved.push(id);
     }
     if (!resolved.length) continue;
     const result = await setMailReadState(
@@ -249,10 +281,11 @@ export async function setInboxReadStateMultiDomain(
   return { updated };
 }
 
-/** Pending inbound events across the supplied domains (mobile poll surface). */
+/** Pending inbound events for one address (mobile poll surface). */
 export async function listInboxNotificationsForDomains(
   env: Env,
   domains: string[],
+  account: string,
   limit = 25,
 ): Promise<InboundEmailEvent[]> {
   const collected: InboundEmailEvent[] = [];
@@ -262,15 +295,28 @@ export async function listInboxNotificationsForDomains(
     const events = await listPendingEvents(createAppDb(env.RELAYBASE_DB), normalized, 100);
     collected.push(...events);
   }
-  collected.sort((a, b) => b.data.receivedAt.localeCompare(a.data.receivedAt));
-  return collected.slice(0, Math.min(Math.max(limit, 1), 100));
+  const mine = await inboundIdsForAccount(
+    createMailDb(env.RELAYBASE_MAIL),
+    collected.map((event) => event.data.messageId),
+    account,
+  );
+  return collected
+    .filter((event) => event.data.to.trim().toLowerCase() === account || mine.has(event.data.messageId))
+    .sort((a, b) => b.data.receivedAt.localeCompare(a.data.receivedAt))
+    .slice(0, Math.min(Math.max(limit, 1), 100));
 }
 
-/** Ack pending events for a single domain (mobile ack). */
+/** Ack one address's pending events (mobile ack); other ids are left pending. */
 export async function ackInboxNotifications(
   env: Env,
   domain: string,
   ids: string[],
+  account: string,
 ): Promise<number> {
-  return ackPendingEvents(createAppDb(env.RELAYBASE_DB), domain, ids);
+  const mine: string[] = [];
+  for (const id of ids) {
+    // Event ids are `evt_{message id}` (inbound-events.ts).
+    if (await mailBelongsToAccount(env, "inbound", domain, id.replace(/^evt_/, ""), account)) mine.push(id);
+  }
+  return mine.length ? ackPendingEvents(createAppDb(env.RELAYBASE_DB), domain, mine) : 0;
 }
