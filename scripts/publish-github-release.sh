@@ -20,8 +20,9 @@ export RELAYBASE_DOWNLOADS_DIR="${RELAYBASE_DOWNLOADS_DIR:-$ROOT/dist/downloads}
 export RELAYBASE_WORKER_GITHUB_REPO="$REPO"
 export CLOUDFLARE_ACCOUNT_ID="${CLOUDFLARE_ACCOUNT_ID:-3adf03d991843094a7343eebc0a98007}"
 
-if [[ -z "${CLOUDFLARE_API_TOKEN:-}" ]]; then
-  echo "CLOUDFLARE_API_TOKEN is required. Install artifacts publish to R2 (${DOWNLOADS_ORIGIN}) and GitHub Releases." >&2
+# A token, or a signed-in wrangler (`wrangler login`) on this machine.
+if [[ -z "${CLOUDFLARE_API_TOKEN:-}" ]] && { [[ -n "${CI:-}" ]] || ! pnpm exec wrangler whoami >/dev/null 2>&1; }; then
+  echo "CLOUDFLARE_API_TOKEN or a signed-in wrangler is required. Install artifacts publish to R2 (${DOWNLOADS_ORIGIN}) and GitHub Releases." >&2
   echo "Token needs R2 edit on account ${CLOUDFLARE_ACCOUNT_ID}. One-time: pnpm run setup:downloads" >&2
   exit 1
 fi

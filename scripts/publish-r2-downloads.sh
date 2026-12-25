@@ -12,8 +12,9 @@ BUCKET="${RELAYBASE_DOWNLOADS_BUCKET:-relaybase-downloads}"
 DIR="${RELAYBASE_DOWNLOADS_DIR:-$ROOT/dist/downloads}"
 export CLOUDFLARE_ACCOUNT_ID="${CLOUDFLARE_ACCOUNT_ID:-3adf03d991843094a7343eebc0a98007}"
 
-if [[ -z "${CLOUDFLARE_API_TOKEN:-}" ]]; then
-  echo "CLOUDFLARE_API_TOKEN is required to upload install artifacts to R2." >&2
+# A token, or a signed-in wrangler (`wrangler login`) on this machine.
+if [[ -z "${CLOUDFLARE_API_TOKEN:-}" ]] && { [[ -n "${CI:-}" ]] || ! pnpm exec wrangler whoami >/dev/null 2>&1; }; then
+  echo "CLOUDFLARE_API_TOKEN or a signed-in wrangler is required to upload install artifacts to R2." >&2
   exit 1
 fi
 

@@ -87,7 +87,7 @@ date: YYYY-MM-DD
 
 ### 3. Publish R2 + GitHub Release
 
-From this repo (requires `gh` auth and `CLOUDFLARE_API_TOKEN`):
+From this repo (requires `gh` auth, and `CLOUDFLARE_API_TOKEN` or a signed-in `wrangler`):
 
 ```bash
 pnpm run publish:github
