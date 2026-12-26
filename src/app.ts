@@ -33,6 +33,7 @@ import { mailAddresses } from "./routes/mail/addresses";
 import { mailFavicon } from "./routes/mail/favicon";
 import { mailInbox } from "./routes/mail/inbox";
 import { mailLogout } from "./routes/mail/logout";
+import { mailPhoneCodes } from "./routes/mail/phone-codes";
 import { mailPush } from "./routes/mail/push";
 import { mailSend } from "./routes/mail/send";
 import { mailSendingHealth } from "./routes/mail/sending-health";
@@ -127,6 +128,7 @@ app.route("/mail/sent", mailSent);
 app.route("/mail/favicon", mailFavicon);
 app.route("/mail/account-state", mailAccountState);
 app.route("/mail/push", mailPush);
+app.route("/mail/phone-codes", mailPhoneCodes);
 app.route("/mail/logout", mailLogout);
 
 // Teammate mail, web and iPhone app (mobile-password auth). Peer to /v1/*.

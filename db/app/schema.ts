@@ -238,6 +238,18 @@ export const studioKeys = sqliteTable("studio_keys", {
   revokedAt: text("revoked_at"),
 });
 
+// ─── one-time iPhone sign-in codes ───────────────────────────────────────
+
+/** Made by a signed-in browser, traded once by the owner's iPhone. See src/lib/auth/phone-codes.ts. */
+export const phoneCodes = sqliteTable("phone_codes", {
+  id: text("id").primaryKey(),
+  codeHash: text("code_hash").notNull().unique(),
+  expiresAt: text("expires_at").notNull(),
+  usedAt: text("used_at"),
+  /** Name of the phone that used it. */
+  phone: text("phone"),
+});
+
 // ─── phones that ring for new mail ───────────────────────────────────────
 
 /**

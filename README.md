@@ -29,7 +29,7 @@ How to cut a release: [docs/RELEASE.md](./docs/RELEASE.md).
 | Area | Routes | Auth |
 |------|--------|------|
 | Health / probes | `GET /health`, `GET /console/auth-status`, `GET /console/connect` | Public or owner |
-| Owner sign-in & sessions | `POST /console/oauth-login`, `/console/refresh`, `/console/logout` | Cloudflare OAuth (account proof) / owner token |
+| Owner sign-in & sessions | `POST /console/oauth-login`, `/console/phone-login`, `/console/refresh`, `/console/logout` | Cloudflare OAuth (account proof) / owner token |
 | Studio | `POST /console/studio-login`; `GET`/`POST /console/studio-keys`, `DELETE /console/studio-keys/:id` | Studio key / owner console token |
 | Schema | `POST /console/init-db`, `/console/migrate-db` | Owner console token or `X-Cf-Access-Token` account proof |
 | Management | `/console/*` (domains, keys, audience, broadcasts, branding, settings) | Owner console token |

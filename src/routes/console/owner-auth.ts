@@ -2,8 +2,9 @@ import { Hono } from "hono";
 import type { Env } from "../../env";
 import { oauthLogin } from "../../lib/auth/oauth-login";
 import { ownerAccountId } from "../../lib/auth/owner-account";
-import { issueOwnerLogin, logoutOwner, refreshOwner } from "../../lib/auth/owner-auth";
+import { issueOwnerLogin, issuePhoneSession, logoutOwner, refreshOwner } from "../../lib/auth/owner-auth";
 import { requireConsoleSession } from "../../lib/auth/auth";
+import { usePhoneCode } from "../../lib/auth/phone-codes";
 
 const consoleOwnerAuth = new Hono<{ Bindings: Env }>();
 
@@ -35,6 +36,27 @@ consoleOwnerAuth.post("/oauth-login", async (c) => {
     return c.json({ error: result.error, code: result.code }, result.status);
   }
   return c.json({ ok: true, ...result.result });
+});
+
+/**
+ * POST /console/phone-login
+ *
+ * Public. The owner's iPhone trades a one-time code (POST /mail/phone-codes) for
+ * its own mail session. Body: { code, phone? }.
+ * 200 { accessToken, refreshToken, expiresIn } · 401 { code: "expired" }
+ */
+consoleOwnerAuth.post("/phone-login", async (c) => {
+  const body = (await c.req.json().catch(() => null)) as { code?: unknown; phone?: unknown } | null;
+  if (typeof body?.code !== "string" || !body.code) return c.json({ error: "code is required" }, 400);
+  const phone = (typeof body.phone === "string" && body.phone.trim().slice(0, 80)) || "iPhone";
+  if (!c.env.RELAYBASE_DB) return c.json({ error: "Database not configured" }, 503);
+  c.header("Cache-Control", "no-store");
+  if (!(await usePhoneCode(c.env.RELAYBASE_DB, body.code, phone))) {
+    return c.json({ error: "This code expired. Make a new one on the web.", code: "expired" }, 401);
+  }
+  const session = await issuePhoneSession(c.env, phone);
+  if ("error" in session) return c.json({ error: session.error }, session.status);
+  return c.json(session);
 });
 
 /**

@@ -273,6 +273,17 @@ const APP_0003 = `CREATE TABLE \`push_devices\` (
 CREATE INDEX \`push_devices_identity_idx\` ON \`push_devices\` (\`identity_key\`);
 `;
 
+const APP_0004 = `CREATE TABLE \`phone_codes\` (
+	\`id\` text PRIMARY KEY NOT NULL,
+	\`code_hash\` text NOT NULL,
+	\`expires_at\` text NOT NULL,
+	\`used_at\` text,
+	\`phone\` text
+);
+--> statement-breakpoint
+CREATE UNIQUE INDEX \`phone_codes_code_hash_unique\` ON \`phone_codes\` (\`code_hash\`);
+`;
+
 const LOGS_0001 = `CREATE TABLE IF NOT EXISTS ops_log (
   id TEXT PRIMARY KEY,
   at TEXT NOT NULL,
@@ -366,6 +377,7 @@ export const MIGRATIONS: Migration[] = [
   { target: "app", name: "0001_burly_titania", sql: APP_0001 },
   { target: "app", name: "0002_complete_boomerang", sql: APP_0002 },
   { target: "app", name: "0003_push_devices", sql: APP_0003 },
+  { target: "app", name: "0004_phone_codes", sql: APP_0004 },
   { target: "logs", name: "0001_ops_logs", sql: LOGS_0001 },
   { target: "mail", name: "0001_create_mailbox", sql: MAIL_0001 },
 ];

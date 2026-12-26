@@ -133,6 +133,19 @@ export async function issueOwnerLogin(
   return { mailAccessToken, mailRefreshToken, consoleRefreshToken, mailExpiresIn };
 }
 
+/** A mail session for the owner's iPhone (one-time code, src/lib/auth/phone-codes.ts). No console access. */
+export async function issuePhoneSession(
+  env: Env,
+  phone: string,
+): Promise<{ accessToken: string; refreshToken: string; expiresIn: number } | { error: string; status: 503 }> {
+  const db = createAppDb(env.RELAYBASE_DB);
+  if (!db) return { error: "Database not configured", status: 503 };
+  const pepper = requirePepper(env);
+  if (typeof pepper !== "string") return { error: pepper.error, status: 503 };
+  const refreshToken = await createScopedRefreshSession(db, "mail", phone);
+  return { refreshToken, ...(await mintScopedAccess(pepper, "mail")) };
+}
+
 /** How long a rotated refresh token still works (parallel renewals from one page). */
 const REFRESH_REUSE_GRACE_MS = 30_000;
 
